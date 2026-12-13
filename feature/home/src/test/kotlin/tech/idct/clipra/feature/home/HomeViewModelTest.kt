@@ -17,6 +17,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -25,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -226,7 +228,12 @@ class HomeViewModelTest {
         runBlocking { holder.flush() }
 
         assertEquals(emptyList<String>(), files.ids())
-        assertNull(runBlocking { open.acquire("p1") })
+        // Home's delete may still hold OpenProjects' lock here and needs the main looper to
+        // let go of it, so this acquire must not block the main thread while it waits.
+        val again = scope.async { open.acquire("p1") }
+        await { again.isCompleted }
+        assertTrue(again.isCompleted)
+        assertNull(runBlocking { again.await() })
     }
 
     /** The view model built with the real classes it uses in the app (#383's correction). */
