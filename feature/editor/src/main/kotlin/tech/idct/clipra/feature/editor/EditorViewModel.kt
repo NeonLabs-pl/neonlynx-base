@@ -246,6 +246,12 @@ class EditorViewModel @Inject constructor(
      */
     private var clipboard: CopiedClips? = null
 
+    /** A Close was refused while saves failed (#402): the next one leaves. See [close]. */
+    private var closeRefused = false
+
+    /** The Close whose save is being written, see [close]. */
+    private var closing: Job? = null
+
     val state: StateFlow<EditorUiState> = mutableState.asStateFlow()
 
     init {
@@ -259,7 +265,12 @@ class EditorViewModel @Inject constructor(
             // Saving can fail, as when the phone is full; the edits are kept and tried again.
             launch {
                 opened.saveFailing.collect { failing ->
-                    if (failing) mutableState.update { it.copy(message = EditorMessage.NotSaved) }
+                    if (failing) {
+                        mutableState.update { it.copy(message = EditorMessage.NotSaved) }
+                    } else {
+                        // Saved again: the next Close while saves fail is refused again (#402).
+                        closeRefused = false
+                    }
                 }
             }
             // Media that can't be read (#213), when the project's media change and when asked
@@ -1013,6 +1024,25 @@ class EditorViewModel @Inject constructor(
     /** Saves at once, for example when the app goes to the background. */
     fun flush() {
         viewModelScope.launch { session?.flush() }
+    }
+
+    /**
+     * Close and Back (#402): saves first, then calls [leave]. While saves fail, the first Close
+     * stays in the editor and says again that the edits couldn't be saved; the next one leaves,
+     * and the project stays open with its edits, tried again every 5 s (`OpenProjects`). A Close
+     * while the save of the one before is still being written does nothing.
+     */
+    fun close(leave: () -> Unit) {
+        if (closing?.isActive == true) return
+        closing = viewModelScope.launch {
+            val saved = session?.flush() ?: true
+            if (saved || closeRefused) {
+                leave()
+            } else {
+                closeRefused = true
+                mutableState.update { it.copy(message = EditorMessage.NotSaved) }
+            }
+        }
     }
 
     override fun onCleared() {

@@ -2,6 +2,7 @@ package tech.idct.clipra.core.data.project
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,21 +41,45 @@ class ProjectAutosaver(
     @Volatile
     private var unsaved: Project? = null
 
+    /** Set by [discard]: the project is gone, and nothing of it may be written again. */
+    @Volatile
+    private var discarded = false
+
     private val job = scope.launch { run() }
 
     fun submit(project: Project) {
+        if (discarded) return
         unsaved = project
         edits.trySend(project)
     }
 
-    suspend fun flush() {
-        lock.withLock { unsaved?.let { saveNow(it) } }
+    /**
+     * Saves the latest edit at once. Returns whether everything is saved now: true when there
+     * was nothing to save, false when the save failed (the edit stays unsaved, see [failing]).
+     */
+    suspend fun flush(): Boolean = lock.withLock {
+        if (discarded) return@withLock true
+        unsaved?.let { saveNow(it) } ?: true
     }
 
-    /** Saves what is left and stops. */
-    suspend fun close() {
-        flush()
+    /**
+     * Saves what is left and stops, and returns true. When that save fails it returns false and
+     * goes on: the edits are tried again every [retryMs], and a later [close] can stop it.
+     */
+    suspend fun close(): Boolean {
+        if (!flush()) return false
         job.cancel()
+        return true
+    }
+
+    /**
+     * Stops without saving, for a project that was deleted: a save after the delete would write
+     * it back. Waits for a save that is being written, so none lands after this returns.
+     */
+    suspend fun discard() {
+        discarded = true
+        job.cancelAndJoin()
+        lock.withLock { unsaved = null }
     }
 
     private suspend fun run() {
@@ -72,16 +97,18 @@ class ProjectAutosaver(
         }
     }
 
-    private suspend fun saveNow(project: Project) {
+    /** Saves [project]; returns whether the save worked. */
+    private suspend fun saveNow(project: Project): Boolean {
         try {
             save(project)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             mutableFailing.value = true
-            return
+            return false
         }
         mutableFailing.value = false
         if (unsaved === project) unsaved = null
+        return true
     }
 }

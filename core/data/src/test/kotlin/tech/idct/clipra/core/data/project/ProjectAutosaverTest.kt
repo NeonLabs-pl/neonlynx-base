@@ -103,4 +103,43 @@ class ProjectAutosaverTest {
         assertEquals(listOf("edit"), saved)
         assertFalse(saver.failing.value)
     }
+
+    /**
+     * Flush and close answer whether everything is saved (#402). A close whose save fails goes
+     * on trying, so the edit is saved once there is room, and a later close stops it.
+     */
+    @Test
+    fun flushAndCloseAnswerWhetherTheSaveWorked() = runTest {
+        val saved = mutableListOf<String>()
+        var full = false
+        val saver = ProjectAutosaver(
+            scope = backgroundScope,
+            save = {
+                if (full) throw IOException("No space left on device")
+                saved += it.name
+            },
+            nowMs = { testScheduler.currentTime },
+        )
+        // Nothing to save.
+        assertTrue(saver.flush())
+
+        full = true
+        saver.submit(project("edit"))
+        assertFalse(saver.flush())
+        assertFalse(saver.close())
+        assertTrue(saved.isEmpty())
+
+        full = false
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(listOf("edit"), saved)
+        assertTrue(saver.flush())
+        assertTrue(saver.close())
+
+        // Closed: a later edit is not saved.
+        saver.submit(project("after the close"))
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(listOf("edit"), saved)
+    }
 }

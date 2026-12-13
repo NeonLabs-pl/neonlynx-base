@@ -35,6 +35,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import tech.idct.clipra.core.data.db.ProjectIndexDao
 import tech.idct.clipra.core.data.db.ProjectIndexEntry
+import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.data.project.WallClock
@@ -67,6 +68,7 @@ class HomeViewModelTest {
     private val models = mutableListOf<HomeViewModel>()
     private lateinit var files: ProjectFiles
     private lateinit var repository: ProjectRepository
+    private lateinit var open: OpenProjects
 
     @Before
     fun setUp() {
@@ -207,6 +209,26 @@ class HomeViewModelTest {
         assertEquals(HomeMessage.SaveFailed, model.message.value)
     }
 
+    /**
+     * Home's Delete goes through the open projects (#402): a session still open on the project,
+     * as a transcription's or one kept because it couldn't be saved, is dropped with it and
+     * writes nothing back.
+     */
+    @Test
+    fun deletingAProjectStillOpenDropsItsSession() {
+        val model = viewModel()
+        files.write(Project(id = "p1", name = "Lisbon weekend"))
+        val holder = runBlocking { open.acquire("p1") }!!
+
+        model.delete("p1")
+        await { files.ids().isEmpty() }
+        holder.edit { it.copy(name = "Lisbon, day one") }
+        runBlocking { holder.flush() }
+
+        assertEquals(emptyList<String>(), files.ids())
+        assertNull(runBlocking { open.acquire("p1") })
+    }
+
     /** The view model built with the real classes it uses in the app (#383's correction). */
     private fun viewModel(): HomeViewModel {
         val cache = MediaCache(folder.newFolder("cache"))
@@ -215,10 +237,12 @@ class HomeViewModelTest {
         val recordings = Recordings(File(folder.root, Recordings.FOLDER))
         repository =
             ProjectRepository(files, NoIndex, WallClock { 0L }, Dispatchers.IO, copies, recordings)
+        open = OpenProjects(repository, scope)
         val store = ModelStore(folder.newFolder("models"))
         val settings = SettingsRepository(dataStore("settings"))
         val model = HomeViewModel(
             projects = repository,
+            open = open,
             transfer = ProjectFileTransfer(context),
             clock = WallClock { 0L },
             pictures = CachedProjectPictures(context, cache, repository),
