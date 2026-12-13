@@ -359,6 +359,7 @@ class ProjectRepositoryTest {
         val worker = open.acquire(project.id)!!
 
         open.delete(project.id)
+        assertFalse(worker.work.isActive)
         worker.edit { it.copy(name = "Captioned, with captions") }
         advanceTimeBy(2_000)
         assertTrue(worker.flush())

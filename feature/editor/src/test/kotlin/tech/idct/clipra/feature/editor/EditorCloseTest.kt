@@ -21,6 +21,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +74,8 @@ import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
 import java.util.Collections
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * Close and Back save first (#402). While saves fail, as on a full phone, the first Close or
@@ -103,6 +106,9 @@ class EditorCloseTest {
     private lateinit var projects: OpenProjects
     private lateinit var navigation: NavHostController
     private lateinit var back: OnBackPressedDispatcher
+
+    /** The project's disk, see [Disk]. */
+    private val disk = Disk()
 
     /** A project as New project makes it: one empty layer. */
     private val project = Project(id = "lisbon", name = "Lisbon weekend")
@@ -213,10 +219,13 @@ class EditorCloseTest {
         val session = failingEdit(editor)
         val leave: () -> Unit = { closed++ }
 
+        // The first Close's save waits for the disk, so the second comes while it is written.
+        disk.hold()
         compose.runOnIdle {
             editor.close(leave)
             editor.close(leave)
         }
+        disk.release()
         awaitAnswers(session)
 
         assertEquals(listOf(EditorMessage.NotSaved), said.toList())
@@ -371,7 +380,7 @@ class EditorCloseTest {
         val copies = SharedCopies(File(folder.root, "shared"))
         val recordings = Recordings(File(folder.root, Recordings.FOLDER))
         val repository =
-            ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
+            ProjectRepository(files, NoIndex, { 0L }, disk, copies, recordings)
         val voices = VoiceCleaner(context, cache, ModelStore(folder.newFolder("models")))
         val proxies = Proxies(context, cache)
         projects = OpenProjects(repository, scope)
@@ -403,5 +412,36 @@ class EditorCloseTest {
         override suspend fun upsert(entry: ProjectIndexEntry) = Unit
 
         override suspend fun delete(id: String) = Unit
+    }
+
+    /**
+     * The disk the project is read and written on: [Dispatchers.IO], except that between [hold]
+     * and [release] its work waits. A failed write is so quick that a save can otherwise answer
+     * before the caller has even suspended.
+     */
+    private class Disk : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+        private var holding = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(held) {
+                if (holding) {
+                    held.addLast(block)
+                    return
+                }
+            }
+            Dispatchers.IO.dispatch(context, block)
+        }
+
+        fun hold() = synchronized(held) { holding = true }
+
+        /** Lets the work held so far go, and every later one at once. */
+        fun release() {
+            val waiting = synchronized(held) {
+                holding = false
+                held.toList().also { held.clear() }
+            }
+            waiting.forEach { Dispatchers.IO.dispatch(EmptyCoroutineContext, it) }
+        }
     }
 }
