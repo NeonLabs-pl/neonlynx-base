@@ -39,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import tech.idct.clipra.core.data.db.ProjectIndexDao
 import tech.idct.clipra.core.data.db.ProjectIndexEntry
+import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.data.project.ProjectSummary
@@ -225,6 +226,7 @@ class HomeProjectFileTest {
         val settings = SettingsRepository(dataStore("settings"))
         val model = HomeViewModel(
             projects = repository,
+            open = OpenProjects(repository, scope),
             transfer = ProjectFileTransfer(context),
             clock = WallClock { 0L },
             pictures = CachedProjectPictures(context, cache, repository),

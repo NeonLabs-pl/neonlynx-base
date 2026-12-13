@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.data.project.ProjectSummary
 import tech.idct.clipra.core.data.project.WallClock
@@ -42,6 +43,8 @@ sealed interface HomeMessage {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val projects: ProjectRepository,
+    /** Deletes through the open projects, so a project kept open can't be written back (#402). */
+    private val open: OpenProjects,
     private val transfer: ProjectFileTransfer,
     private val clock: WallClock,
     /** The pictures in the project frames. */
@@ -79,7 +82,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun delete(id: String) {
-        viewModelScope.launch { runCatching { projects.delete(id) } }
+        viewModelScope.launch { runCatching { open.delete(id) } }
     }
 
     private val mutableMessage = MutableStateFlow<HomeMessage?>(null)

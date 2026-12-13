@@ -6,9 +6,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -93,7 +95,25 @@ class ProjectRepositoryTest {
     }
 
     @After
-    fun tearDown() = database.close()
+    fun tearDown() {
+        readOnly.forEach { it.setWritable(true) }
+        database.close()
+    }
+
+    /** Project folders [full] made read-only; writable again after each test. */
+    private val readOnly = mutableListOf<File>()
+
+    /** Project [id] can't be saved any more, as on a full phone: its folder refuses writes. */
+    private fun full(id: String) {
+        val projectFolder = File(directory, id)
+        assertTrue(projectFolder.setWritable(false))
+        readOnly += projectFolder
+    }
+
+    /** Room again for project [id]: its folder takes writes. */
+    private fun room(id: String) {
+        File(directory, id).setWritable(true)
+    }
 
     @Test
     fun createdProjectsAppearOnHomeWithTheirFormat() = runTest {
@@ -209,6 +229,145 @@ class ProjectRepositoryTest {
         assertEquals("Renamed", repository.load(project.id)!!.name)
         assertNotSame(editor, open.acquire(project.id))
         assertNull(open.acquire("missing"))
+    }
+
+    /**
+     * The last release of a project that can't be saved (#402) keeps its session: once there is
+     * room again the retry saves the edit, and opening the project gets the same session back,
+     * with its undo history.
+     */
+    @Test
+    fun aProjectThatCannotBeSavedStaysOpenWithItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+
+        open.release(project.id)
+        assertEquals("Lisbon weekend", repository.load(project.id)!!.name)
+
+        room(project.id)
+        advanceTimeBy(6_000)
+        assertEquals("Lisbon, day one", repository.load(project.id)!!.name)
+        val again = open.acquire(project.id)!!
+        assertSame(session, again)
+        assertTrue(again.state.value.canUndo)
+    }
+
+    /**
+     * The release stops the kept session's running work (#336), but not the session's work scope:
+     * opened again, it takes new work, so Follow face still searches there.
+     */
+    @Test
+    fun aKeptSessionsWorkStopsAndTakesNewWorkOnceOpenedAgain() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+        val running = session.work.launch { awaitCancellation() }
+        runCurrent()
+
+        open.release(project.id)
+
+        assertTrue(running.isCancelled)
+        val again = open.acquire(project.id)!!
+        assertSame(session, again)
+        assertTrue(again.work.isActive)
+        var ran = false
+        again.work.launch { ran = true }
+        runCurrent()
+        assertTrue(ran)
+    }
+
+    /** A copy only the kept, unsaved edits link stays: the kept session counts as open (#361). */
+    @Test
+    fun aCopyOnlyAKeptProjectsEditsLinkStays() = runTest {
+        val project = repository.create("Shared", Format())
+        val copy = copy("abc.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(media = listOf(linking("abc", copy))) }
+
+        open.release(project.id)
+
+        assertTrue(copy.exists())
+    }
+
+    /**
+     * A kept project closes at the next last release of any project once it saves, not before,
+     * and then the copies no project links go.
+     */
+    @Test
+    fun theNextLastReleaseClosesAKeptProjectOnceItSaves() = runTest {
+        val kept = repository.create("Kept", Format())
+        val other = repository.create("Other", Format())
+        val unlinked = copy("unlinked.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(kept.id)!!
+        full(kept.id)
+        session.edit { it.copy(name = "Kept, edited") }
+        open.release(kept.id)
+
+        // Still no room: the other project's release leaves it open.
+        open.acquire(other.id)!!
+        open.release(other.id)
+        assertTrue(unlinked.exists())
+        assertSame(session, open.acquire(kept.id))
+        open.release(kept.id)
+
+        room(kept.id)
+        advanceTimeBy(6_000)
+        open.acquire(other.id)!!
+        open.release(other.id)
+
+        assertFalse(unlinked.exists())
+        assertEquals("Kept, edited", repository.load(kept.id)!!.name)
+        assertNotSame(session, open.acquire(kept.id))
+    }
+
+    /** Home's Delete of a kept project drops its session: no retry writes it back (#402). */
+    @Test
+    fun deletingAKeptProjectDropsItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+        open.release(project.id)
+
+        room(project.id)
+        open.delete(project.id)
+        advanceTimeBy(12_000)
+
+        assertNull(repository.load(project.id))
+        assertFalse(File(directory, project.id).exists())
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
+        assertNull(open.acquire(project.id))
+    }
+
+    /**
+     * A project deleted while someone still holds it, as a transcription does: what that holder
+     * edits, saves and releases afterwards writes nothing back (#402).
+     */
+    @Test
+    fun aProjectDeletedWhileHeldIsNotWrittenBack() = runTest {
+        val project = repository.create("Captioned", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val worker = open.acquire(project.id)!!
+
+        open.delete(project.id)
+        worker.edit { it.copy(name = "Captioned, with captions") }
+        advanceTimeBy(2_000)
+        assertTrue(worker.flush())
+        open.release(project.id)
+        advanceTimeBy(12_000)
+
+        assertNull(repository.load(project.id))
+        assertFalse(File(directory, project.id).exists())
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
     }
 
     /**

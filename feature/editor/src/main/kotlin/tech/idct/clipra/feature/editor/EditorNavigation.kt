@@ -173,6 +173,9 @@ internal fun EditorRoute(
     viewModel: EditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Back closes the editor as Close does, saving first (#402). The boards and the voiceover
+    // panel below register their own Back later, so while one is open, Back closes it first.
+    BackHandler { viewModel.close(actions.onClose) }
     var playing by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf(false) }
     // The Layers board (#19, #20) over the editor, on the selected clip; null when closed.
@@ -483,10 +486,7 @@ internal fun EditorRoute(
         state.dpPerSecond
     }
     val callbacks = EditorCallbacks(
-        onClose = {
-            viewModel.flush()
-            actions.onClose()
-        },
+        onClose = { viewModel.close(actions.onClose) },
         onExport = {
             viewModel.flush()
             actions.onExport(project.id, state.playheadUs)

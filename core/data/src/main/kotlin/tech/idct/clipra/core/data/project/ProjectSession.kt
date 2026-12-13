@@ -38,8 +38,9 @@ class ProjectSession(
     /**
      * Work that belongs to the open project, such as Follow face's search (#336): a child of the
      * scope the session was given, where one job's failure leaves the others alone. [close]
-     * cancels it and waits for it before its last save, so an edit such work makes lands before
-     * that save or not at all.
+     * cancels its jobs and waits for them before its last save, so an edit such work makes lands
+     * before that save or not at all. The scope itself ends only once that save worked: a
+     * session kept open because it couldn't be saved (#402) still takes new work.
      */
     val work: CoroutineScope =
         CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
@@ -68,17 +69,35 @@ class ProjectSession(
         publish()
     }
 
-    /** Saves any unsaved change now, for example when the app goes to the background. */
-    suspend fun flush() = autosaver.flush()
+    /**
+     * Saves any unsaved change now, for example when the app goes to the background. Returns
+     * whether everything is saved: false while saves fail, as when the phone's storage is full.
+     */
+    suspend fun flush(): Boolean = autosaver.flush()
 
     /**
-     * Stops the session's [work] and waits for it, then saves what is left and stops autosaving;
-     * the editor calls it when it closes. In that order an edit the work makes while it ends is
-     * in the last save, and none can come after it (#336).
+     * Stops the jobs of the session's [work] and waits for them, then saves what is left and
+     * stops autosaving; [OpenProjects] calls it when the last user lets go of the project. In
+     * that order an edit the work makes while it ends is in the last save, and none can come
+     * after it (#336). Returns whether that save worked. When it didn't, nothing is stopped but
+     * those jobs: the session keeps its edits and undo history, autosave tries again every 5 s,
+     * and [work] takes new jobs, so the session can be used again or closed later (#402).
      */
-    suspend fun close() {
-        work.coroutineContext.job.cancelAndJoin()
-        autosaver.close()
+    suspend fun close(): Boolean {
+        val running = work.coroutineContext.job
+        running.children.toList().forEach { it.cancelAndJoin() }
+        if (!autosaver.close()) return false
+        running.cancelAndJoin()
+        return true
+    }
+
+    /**
+     * Stops the session without saving, for a project that was deleted (#402): nothing of it is
+     * written again, whoever still holds the session.
+     */
+    suspend fun discard() {
+        work.coroutineContext.job.cancel()
+        autosaver.discard()
     }
 
     private fun publish() {
