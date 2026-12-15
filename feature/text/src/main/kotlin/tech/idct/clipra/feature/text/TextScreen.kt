@@ -670,8 +670,8 @@ private fun timecode(us: Long): String {
 }
 
 /**
- * The 12 text effects (#32) as tiles: "Aa" in the clip's font, colours and card, drawn by the
- * renderer that draws the clip, so each tile shows exactly what the effect does.
+ * None and the 11 text effects (#32) as tiles: "Aa" in the clip's font, colours and card,
+ * drawn by the renderer that draws the clip, so each tile shows exactly what the effect does.
  */
 @Composable
 internal fun EffectGrid(spec: TextSpec, onEffect: (String?) -> Unit) {

@@ -16,7 +16,7 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * The 12 text effects (#32), "DAY TWO" in heavy Bricolage as on the Text board: each draws
+ * None and the 11 text effects (#32), "DAY TWO" in heavy Bricolage as on the Text board: each draws
  * what its design tile shows (checked by its colours: the orange outline, the cyan and red
  * glitch, the yellow box and so on), and matches its golden image. Record with
  * `recordGoldens true`, as for the filters.
