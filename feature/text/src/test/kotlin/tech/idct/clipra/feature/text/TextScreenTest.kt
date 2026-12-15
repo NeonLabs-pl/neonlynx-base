@@ -110,7 +110,7 @@ class TextScreenTest {
         assertEquals(TextAlign.End, specs.last().align)
     }
 
-    /** The 12 text effects (#32), drawn by the clip's renderer; Retro as in the design. */
+    /** None and the 11 text effects (#32), drawn by the clip's renderer; Retro as in the design. */
     @Test
     fun textEffects() {
         show(card.copy(text = "Day two", effect = "retro"))

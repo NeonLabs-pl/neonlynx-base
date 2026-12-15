@@ -17,7 +17,7 @@ An Android video editor for phones and tablets. No account, no upload, no waterm
 - Projects in 9:16, 16:9, 1:1, 4:5, 4:3, 21:9 and split-screen layouts, HD to 4K, 24 to 60 fps
 - A layered timeline where anything can go on any layer, with 16 blend modes, keyframes and speed ramps
 - 24 filters (including Mosaic), 24 transitions, rectangle and oval masks with face following, colour grading with LUTs
-- Text cards and titles with 12 effects and animations
+- Text cards and titles with 11 effects and animations
 - Per-clip loudness normalization, noise reduction, on-device AI voice cleanup, ducking and beat markers
 - Offline Whisper captions with styles, `.srt` and offline translation; edit the video by deleting words and pauses
 - Person cutout, chroma key and auto-reframe
