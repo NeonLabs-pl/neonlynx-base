@@ -29,6 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import tech.idct.clipra.core.data.db.ProjectIndexDao
 import tech.idct.clipra.core.data.db.ProjectIndexEntry
+import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.data.settings.SettingsRepository
@@ -238,17 +239,21 @@ class ExportMissingMediaTest {
         return ExportViewModel(
             context = context,
             cache = MediaCache(folder.newFolder()),
-            projects = ProjectRepository(
-                files,
-                NoIndex,
-                clock = { 0L },
-                io = Dispatchers.IO,
-                copies = SharedCopies(File(folder.root, "shared")),
-                recordings = Recordings(File(folder.root, Recordings.FOLDER)),
+            projects = OpenProjects(
+                ProjectRepository(
+                    files,
+                    NoIndex,
+                    clock = { 0L },
+                    io = Dispatchers.IO,
+                    copies = SharedCopies(File(folder.root, "shared")),
+                    recordings = Recordings(File(folder.root, Recordings.FOLDER)),
+                ),
+                scope,
             ),
             proStore = proStore,
             settings = settings,
             exportAds = exportAds,
+            appScope = scope,
             savedState = SavedStateHandle(mapOf("projectId" to project.id)),
         ).also { model -> model.awaitState { it.project != null } }
     }
