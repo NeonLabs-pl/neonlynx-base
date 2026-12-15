@@ -43,7 +43,10 @@ sealed interface HomeMessage {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val projects: ProjectRepository,
-    /** Deletes through the open projects, so a project kept open can't be written back (#402). */
+    /**
+     * Renames and deletes through the open projects, so a project kept open can't be written
+     * back with its old name or after its delete (#402, #407).
+     */
     private val open: OpenProjects,
     private val transfer: ProjectFileTransfer,
     private val clock: WallClock,
@@ -74,7 +77,7 @@ class HomeViewModel @Inject constructor(
     // A phone too full to write can fail any of these; the list then stays as it was.
 
     fun rename(id: String, name: String) {
-        viewModelScope.launch { runCatching { projects.rename(id, name.trim()) } }
+        viewModelScope.launch { runCatching { open.rename(id, name.trim()) } }
     }
 
     fun duplicate(id: String, name: String) {

@@ -256,6 +256,153 @@ class ProjectRepositoryTest {
     }
 
     /**
+     * Home's Rename of a kept project after its retry saved it (#407): opened again, the project
+     * shows the new name, and its next edit saves that name, not the old one.
+     */
+    @Test
+    fun aKeptProjectRenamedOnHomeOpensAndSavesWithTheNewName() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit(SetLayerLocked("L1", true))
+        open.release(project.id)
+        room(project.id)
+        advanceTimeBy(6_000)
+        assertTrue(repository.load(project.id)!!.layers.single().locked)
+
+        open.rename(project.id, "Porto trip")
+        val again = open.acquire(project.id)!!
+        assertEquals("Porto trip", again.project.name)
+        again.edit(SetLayerLocked("L1", false))
+        assertTrue(again.flush())
+
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertFalse(repository.load(project.id)!!.layers.single().locked)
+        assertEquals("Porto trip", again.project.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+    }
+
+    /**
+     * Home's Rename while someone holds the project, as a transcription does (#407): the
+     * session's autosave writes the new name before any edit, and the holder's edit, save and
+     * release keep it.
+     */
+    @Test
+    fun aProjectRenamedWhileHeldIsSavedWithTheNewName() = runTest {
+        val project = repository.create("Captioned", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val worker = open.acquire(project.id)!!
+
+        open.rename(project.id, "Porto trip")
+        advanceTimeBy(2_000)
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        assertEquals("Porto trip", worker.project.name)
+
+        worker.edit(SetLayerLocked("L1", true))
+        assertTrue(worker.flush())
+        open.release(project.id)
+
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+    }
+
+    /** A rename is no undo step: Undo and Redo of an earlier edit keep the new name (#407). */
+    @Test
+    fun undoAndRedoAfterARenameKeepTheNewName() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit(SetLayerLocked("L1", true))
+
+        open.rename(project.id, "Porto trip")
+        session.undo()
+        assertEquals("Porto trip", session.project.name)
+        assertFalse(session.project.layers.single().locked)
+        assertTrue(session.flush())
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+
+        session.redo()
+        assertEquals("Porto trip", session.project.name)
+        assertTrue(session.project.layers.single().locked)
+        assertTrue(session.flush())
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+    }
+
+    /** An edit undone before the rename can still be redone, with the new name (#407). */
+    @Test
+    fun anEditUndoneBeforeARenameCanStillBeRedone() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit(SetLayerLocked("L1", true))
+        session.undo()
+
+        open.rename(project.id, "Porto trip")
+        assertTrue(session.state.value.canRedo)
+        session.redo()
+
+        assertEquals("Porto trip", session.project.name)
+        assertTrue(session.project.layers.single().locked)
+    }
+
+    /** Renaming a project open with no edits leaves nothing to undo (#407). */
+    @Test
+    fun aRenameOfAnOpenProjectLeavesNothingToUndo() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+
+        open.rename(project.id, "Porto trip")
+
+        assertEquals("Porto trip", session.project.name)
+        assertFalse(session.state.value.canUndo)
+        assertFalse(session.state.value.canRedo)
+    }
+
+    /**
+     * Home's Rename of a kept project that still can't be saved (#407): nothing fails, the file
+     * keeps its old name, and once there is room the new name is saved with the kept edit.
+     */
+    @Test
+    fun aKeptProjectThatStillCannotBeSavedIsRenamedWithItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit(SetLayerLocked("L1", true))
+        open.release(project.id)
+
+        open.rename(project.id, "Porto trip")
+        assertEquals("Lisbon weekend", repository.load(project.id)!!.name)
+        assertEquals("Porto trip", session.project.name)
+
+        room(project.id)
+        advanceTimeBy(6_000)
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+    }
+
+    /** With no session open, the rename goes to the file, as before #407. */
+    @Test
+    fun aProjectNoOneHasOpenIsRenamedInItsFile() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+
+        open.rename(project.id, "Porto trip")
+
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        assertEquals("Porto trip", open.acquire(project.id)!!.project.name)
+    }
+
+    /**
      * The release stops the kept session's running work (#336), but not the session's work scope:
      * opened again, it takes new work, so Follow face still searches there.
      */

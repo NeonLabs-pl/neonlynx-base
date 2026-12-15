@@ -70,6 +70,16 @@ class ProjectSession(
     }
 
     /**
+     * Applies [change] to the project and to every state of its undo history, with no undo step
+     * ([EditHistory.changeAll]), and autosaves the result. Only for fields no edit changes, such
+     * as the name Home's Rename sets ([OpenProjects.rename], #407).
+     */
+    fun changeAll(change: (Project) -> Project) = synchronized(history) {
+        history.changeAll(change)
+        publish()
+    }
+
+    /**
      * Saves any unsaved change now, for example when the app goes to the background. Returns
      * whether everything is saved: false while saves fail, as when the phone's storage is full.
      */

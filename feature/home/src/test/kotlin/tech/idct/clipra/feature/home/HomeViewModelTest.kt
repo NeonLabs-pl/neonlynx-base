@@ -44,6 +44,7 @@ import tech.idct.clipra.core.data.project.WallClock
 import tech.idct.clipra.core.data.settings.SettingsRepository
 import tech.idct.clipra.core.engine.export.ProjectFileTransfer
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.model.Layer
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Project
@@ -234,6 +235,32 @@ class HomeViewModelTest {
         await { again.isCompleted }
         assertTrue(again.isCompleted)
         assertNull(runBlocking { again.await() })
+    }
+
+    /**
+     * Home's Rename goes through the open projects too (#407): a session still open on the
+     * project, as a transcription's or one kept because it couldn't be saved, gets the new name,
+     * trimmed, and its next save writes that name instead of the old one.
+     */
+    @Test
+    fun renamingAProjectStillOpenRenamesItsSession() {
+        val model = viewModel()
+        files.write(Project(id = "p1", name = "Lisbon weekend"))
+        val holder = runBlocking { open.acquire("p1") }!!
+
+        model.rename("p1", " Porto trip ")
+        await { holder.project.name == "Porto trip" }
+        assertEquals("Porto trip", holder.project.name)
+        holder.edit { it.copy(layers = it.layers + Layer("L2")) }
+        // Not runBlocking (#404): the main thread must not block while this waits for a lock.
+        val saved = scope.async { holder.flush() }
+        await { saved.isCompleted }
+
+        assertTrue(saved.isCompleted)
+        assertTrue(runBlocking { saved.await() })
+        val written = files.read("p1")!!
+        assertEquals("Porto trip", written.name)
+        assertEquals(listOf("L1", "L2"), written.layers.map { it.id })
     }
 
     /** The view model built with the real classes it uses in the app (#383's correction). */
