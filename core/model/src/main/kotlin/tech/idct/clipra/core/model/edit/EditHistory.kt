@@ -47,4 +47,18 @@ class EditHistory(initial: Project) {
         }
         return project
     }
+
+    /**
+     * Applies [change] to the current project and to every project kept for undo and redo, as
+     * one change from outside the editor: it adds no step and clears nothing, so undo and redo
+     * stay as they were. Only for fields no [EditCommand] changes, such as the name Home's Rename
+     * sets (#407): an undo or redo then can't bring the old value back, and no step can be
+     * lost to it. A field commands change needs an undo step instead ([apply]).
+     */
+    fun changeAll(change: (Project) -> Project): Project {
+        project = change(project)
+        undoStack.replaceAll { change(it) }
+        redoStack.replaceAll { change(it) }
+        return project
+    }
 }
