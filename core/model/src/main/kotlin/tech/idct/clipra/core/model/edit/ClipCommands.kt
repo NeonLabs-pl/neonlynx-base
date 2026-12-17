@@ -239,7 +239,8 @@ class DuplicateClip(private val clipId: String, private val newId: () -> String 
 /**
  * Moves a clip's start or end edge to [toUs] on the timeline, taking or giving back source media.
  * A video or sound clip can't reach past its media; no clip gets shorter than [MIN_CLIP_US] or
- * overlaps its neighbours.
+ * overlaps its neighbours. A clip with a caption keeps each word where it is said, by the same
+ * rule [Clip.splitAt] uses, and a trim that would leave it with no words is refused (#412).
  */
 data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCommand {
     override fun apply(project: Project): Project {
@@ -256,7 +257,19 @@ data class TrimClip(val clipId: String, val edge: Edge, val toUs: Long) : EditCo
         val asset = source?.let { project.asset(it.mediaId) }
         // Keyframes stay where they are on the timeline (#21); the media and any ramp follow the
         // edge (#22).
-        val keyed = clip.withKeyframesShifted(clip.startUs - start)
+        val shifted = clip.withKeyframesShifted(clip.startUs - start)
+        // A caption's words are timed from its start: moved by the same distance and kept only
+        // where splitAt's left part would keep them, so each word stays on its own speech (#412).
+        val keyed = shifted.caption?.let { c ->
+            val by = clip.startUs - start
+            val words = c.words
+                .map { it.copy(startUs = it.startUs + by, endUs = it.endUs + by) }
+                .filter { it.startUs >= 0 && it.startUs < end - start }
+            if (words.isEmpty() && c.words.isNotEmpty()) {
+                throw EditRejected(EditRejected.Reason.OutOfRange)
+            }
+            shifted.copy(caption = c.copy(words = words))
+        } ?: shifted
         val trimmed = if (source == null || asset == null || asset.kind == MediaKind.Photo) {
             // A still has no source length to respect.
             keyed.copy(startUs = start, durationUs = end - start)
