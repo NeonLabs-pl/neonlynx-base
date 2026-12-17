@@ -18,6 +18,7 @@ import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
+import tech.idct.clipra.core.model.Srt
 import tech.idct.clipra.core.model.Stabilization
 import tech.idct.clipra.core.model.TextCuts
 import tech.idct.clipra.core.model.TextSpec
@@ -394,6 +395,100 @@ class ClipCommandsTest {
         assertThrows(EditRejected::class.java) {
             TrimClip("sunset", Edge.End, toUs = 5 * sec).apply(project)
         }
+    }
+
+    /** A start trim drops words no longer in the clip and keeps the rest on its speech (#412). */
+    @Test
+    fun trimmingACaptionsStartDropsTheWordsNoLongerInItAndKeepsTheRestOnTheirSpeech() {
+        val edited =
+            applyAndCheckInverse(TrimClip("c1", Edge.Start, toUs = 12 * sec), on = captioned)
+
+        assertEquals(12 * sec, edited.clip("c1").startUs)
+        assertEquals(listOf(word("it", 0.7, 0.9)), edited.clip("c1").caption!!.words)
+    }
+
+    /** An end trim drops the words after the new end and keeps the rest on their speech (#412). */
+    @Test
+    fun trimmingACaptionsEndDropsTheWordsNoLongerInIt() {
+        val edited = applyAndCheckInverse(TrimClip("c1", Edge.End, toUs = 12 * sec), on = captioned)
+
+        assertEquals(
+            listOf(word("We", 0.0, 0.4), word("made", 0.4, 0.8)),
+            edited.clip("c1").caption!!.words,
+        )
+    }
+
+    /** Pulling a caption's start out earlier keeps its words on their speech too (#412). */
+    @Test
+    fun pullingACaptionsStartOutKeepsTheWordsOnTheirSpeech() {
+        val edited =
+            applyAndCheckInverse(
+                TrimClip("c0", Edge.Start, toUs = (9.5 * sec).roundToLong()),
+                on = captioned,
+            )
+
+        assertEquals(listOf(word("Hi", 0.5, 1.0)), edited.clip("c0").caption!!.words)
+    }
+
+    /** A trim that would take a caption's last word is refused, as a too-short trim is (#412). */
+    @Test
+    fun trimmingPastACaptionsLastWordIsRefused() {
+        val rejected = assertThrows(EditRejected::class.java) {
+            TrimClip("c2", Edge.Start, toUs = 14 * sec).apply(captioned)
+        }
+        assertEquals(EditRejected.Reason.OutOfRange, rejected.reason)
+    }
+
+    /** The .srt cue for a trimmed caption follows its new words (#412). */
+    @Test
+    fun trimmingACaptionsStartFixesItsSrtCue() {
+        val edited = TrimClip("c1", Edge.Start, toUs = 12 * sec).apply(captioned)
+
+        assertEquals(Srt.Cue(12 * sec, 13 * sec, "it"), Srt.cues(edited)[1])
+    }
+
+    /** A word that starts exactly on the new edge stays on one side only, never both (#412). */
+    @Test
+    fun aWordRightOnTheNewEdgeGoesWithOneSideOnly() {
+        val atWordStart = (12.7 * sec).roundToLong()
+
+        val fromStart = TrimClip("c1", Edge.Start, toUs = atWordStart).apply(captioned)
+        assertEquals(listOf(word("it", 0.0, 0.2)), fromStart.clip("c1").caption!!.words)
+
+        val fromEnd = TrimClip("c1", Edge.End, toUs = atWordStart).apply(captioned)
+        assertEquals(
+            listOf(word("We", 0.0, 0.4), word("made", 0.4, 0.8)),
+            fromEnd.clip("c1").caption!!.words,
+        )
+    }
+
+    /** A wordless caption trims as before, and a clip with no caption is untouched (#412). */
+    @Test
+    fun trimLeavesAWordlessCaptionAndAPlainClipAsTheyWere() {
+        val withExtras = captioned.copy(
+            layers = captioned.layers.map {
+                if (it.id == "L2") it.copy(clips = it.clips + caption("w", 16.0, 17.0)) else it
+            } + Layer(
+                "L3",
+                clips = listOf(Clip("title", ClipType.Text, 0, 3 * sec, text = TextSpec("Title"))),
+            ),
+        )
+
+        val trimmedCaption = applyAndCheckInverse(
+            TrimClip("w", Edge.Start, toUs = (16.5 * sec).roundToLong()),
+            on = withExtras,
+        )
+        assertEquals((16.5 * sec).roundToLong(), trimmedCaption.clip("w").startUs)
+        assertEquals((0.5 * sec).roundToLong(), trimmedCaption.clip("w").durationUs)
+        assertEquals(emptyList<Word>(), trimmedCaption.clip("w").caption!!.words)
+
+        val trimmedText = applyAndCheckInverse(
+            TrimClip("title", Edge.Start, toUs = 1 * sec),
+            on = withExtras,
+        )
+        assertEquals(1 * sec, trimmedText.clip("title").startUs)
+        assertEquals(2 * sec, trimmedText.clip("title").durationUs)
+        assertEquals(TextSpec("Title"), trimmedText.clip("title").text)
     }
 
     @Test
