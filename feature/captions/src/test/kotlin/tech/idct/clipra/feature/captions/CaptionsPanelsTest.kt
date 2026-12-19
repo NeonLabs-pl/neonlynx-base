@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -275,5 +276,31 @@ class CaptionsPanelsTest {
             CaptionsTab.Transcribe,
         )
         compose.onRoot().captureRoboImage(roborazziOptions = options)
+    }
+
+    /** Transcribe warns and turns Generate off while the captions it replaces are locked (#414). */
+    @Test
+    fun transcribeIsOffWhileTheCaptionsAreLocked() {
+        Locale.setDefault(Locale.US)
+        val locked = setup.copy(
+            project = project.copy(
+                layers = project.layers.map { if (it.id == "L6") it.copy(locked = true) else it },
+            ),
+        )
+        compose.setContent {
+            ClipraTheme {
+                CaptionsInspector(
+                    tab = CaptionsTab.Transcribe,
+                    onTab = {},
+                    state = CaptionsEditUiState(project, loaded = true),
+                    scale = null,
+                    actions = actions,
+                    setup = locked,
+                    setupActions = setupActions,
+                )
+            }
+        }
+        compose.onNodeWithText("That layer is locked").assertExists()
+        compose.onNodeWithTag("captions-generate").assertIsNotEnabled()
     }
 }

@@ -17,6 +17,16 @@ import tech.idct.clipra.core.model.timelineAt
 import kotlin.math.roundToLong
 
 /**
+ * The captions made from [sourceClipIds] (#181, #414): the linked partners of each source that
+ * are captions, translations included. What [CreateCaptions] replaces, and what Auto captions
+ * (CaptionsSetup) warns about before a layer they are on is locked.
+ */
+fun Project.captionsMadeFrom(sourceClipIds: Collection<String>): Set<String> =
+    sourceClipIds.flatMap { id ->
+        linkedPartners(id).filter { findClip(it)?.second?.type == ClipType.Caption }
+    }.toSet()
+
+/**
  * Turns the transcripts of [sourceClipIds] into caption clips (#45), one undo step:
  * - words go from the source's media time to the timeline, leaving out what the source clip
  *   doesn't play, Whisper's notes on sounds ("[MUZYKA]"), and fillers when the project's
@@ -39,12 +49,7 @@ class CreateCaptions(
         val options = project.captionOptions
         val size = project.format.outputSize
         val maxChars = CaptionSegments.maxChars(size.width, size.height)
-        val old = sourceClipIds.flatMap { id ->
-            project.linkedPartners(id).filter {
-                project.findClip(it)?.second?.type ==
-                    ClipType.Caption
-            }
-        }.toSet()
+        val old = project.captionsMadeFrom(sourceClipIds)
         // Every caption shares one look (SetCaptionLook), so new ones take it.
         val look = project.originalCaptions().firstOrNull()?.caption
         val oldLayers = project.layers.filter { layer -> layer.clips.any { it.id in old } }
