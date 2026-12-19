@@ -26,7 +26,9 @@ import tech.idct.clipra.core.model.CaptionOptions
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.edit.EditRejected
 import tech.idct.clipra.core.model.edit.ImportCaptions
+import tech.idct.clipra.core.model.edit.captionsMadeFrom
 import tech.idct.clipra.core.model.edit.linkedPartners
 import tech.idct.clipra.core.model.edit.originalCaptions
 import tech.idct.clipra.core.models.AiModel
@@ -57,6 +59,8 @@ data class CaptionsSetupUiState(
     val waitingForModel: Boolean = false,
     /** The .srt picked to import held no captions (#46). */
     val importFailed: Boolean = false,
+    /** The .srt picked to import was refused: a caption it would replace is locked (#414). */
+    val importLocked: Boolean = false,
     /** The clips with captions are heard again too, whatever [listenTo] says (#181). */
     val redoCaptioned: Boolean = false,
 ) {
@@ -75,6 +79,16 @@ data class CaptionsSetupUiState(
                 project.linkedPartners(caption.id).any { it in ids }
             }
         } ?: 0
+
+    /**
+     * Whether a layer that holds captions Generate would replace (translations included, #181)
+     * is locked (#414): Generate would change nothing there, so it shows why instead of running.
+     */
+    val replacingLocked: Boolean
+        get() = project?.let { project ->
+            val replaced = project.captionsMadeFrom(sources.map { it.id })
+            project.layers.any { layer -> layer.locked && layer.clips.any { it.id in replaced } }
+        } ?: false
 
     val modelStatus: ModelStatus
         get() = models.firstOrNull { it.model == model }?.status ?: ModelStatus.Missing()
@@ -211,8 +225,10 @@ class CaptionsSetupViewModel @Inject constructor(
             val refused = if (cues.isEmpty()) null else session?.edit(ImportCaptions(cues))
             if (cues.isNotEmpty() && refused == null && session != null) {
                 doneEvents.trySend(cues.size)
+            } else if (refused?.reason == EditRejected.Reason.LayerLocked) {
+                mutableState.update { it.copy(importLocked = true, importFailed = false) }
             } else {
-                mutableState.update { it.copy(importFailed = true) }
+                mutableState.update { it.copy(importFailed = true, importLocked = false) }
             }
         }
     }
@@ -250,6 +266,7 @@ class CaptionsSetupViewModel @Inject constructor(
         val current = state.value
         val id = projectId ?: return
         started = true
+        mutableState.update { it.copy(importFailed = false, importLocked = false) }
         TranscriptionWorker.start(
             context,
             TranscriptionRequest(

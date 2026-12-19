@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,6 +16,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +33,7 @@ import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Word
+import tech.idct.clipra.core.model.edit.TranslateCaptions
 import tech.idct.clipra.core.models.AiModel
 import tech.idct.clipra.core.models.ModelCatalog
 import tech.idct.clipra.core.models.ModelState
@@ -155,6 +159,146 @@ class CaptionsSetupScreenTest {
         assertEquals(1, state.copy(project = captioned).replacing)
         // Listening to the voiceover leaves that caption be.
         assertEquals(0, state.copy(project = captioned, listenTo = ListenTo.Voiceover).replacing)
+    }
+
+    /** Generate is off and warns while the caption it would replace is on a locked layer (#414). */
+    @Test
+    fun generateIsOffWhileTheCaptionItWouldReplaceIsLocked() {
+        Locale.setDefault(Locale.US)
+        val caption = Clip(
+            id = "cap",
+            type = ClipType.Caption,
+            startUs = 0,
+            durationUs = 2_000_000,
+            caption = CaptionSpec(listOf(Word("Hello", 0, 500_000))),
+        )
+        val locked = project.copy(
+            layers = project.layers + Layer("L4", clips = listOf(caption), locked = true),
+            links = listOf(LinkGroup("g", listOf("a", "cap"))),
+        )
+        var current by mutableStateOf(state.copy(project = locked))
+        compose.setContent { ClipraTheme { CaptionsSetupScreen(current, actions()) } }
+        compose.onNodeWithText("That layer is locked").assertExists()
+        compose.onNodeWithTag("captions-generate").assertIsNotEnabled()
+
+        current = current.copy(
+            project = locked.copy(layers = locked.layers.map { it.copy(locked = false) }),
+        )
+        compose.onNodeWithText("Replaces the caption made from these clips, edits included")
+            .assertExists()
+        compose.onNodeWithTag("captions-generate").assertIsEnabled()
+    }
+
+    /** Only the translation's layer locked warns and turns Generate off too (#414). */
+    @Test
+    fun generateIsOffWhileOnlyTheTranslationsLayerIsLocked() {
+        Locale.setDefault(Locale.US)
+        val caption = Clip(
+            id = "cap",
+            type = ClipType.Caption,
+            startUs = 0,
+            durationUs = 2_000_000,
+            caption = CaptionSpec(listOf(Word("Hello", 0, 500_000))),
+        )
+        val captioned = project.copy(
+            layers = project.layers + Layer("L4", clips = listOf(caption)),
+            links = listOf(LinkGroup("g", listOf("a", "cap"))),
+        )
+        val translated = TranslateCaptions("pl", mapOf("cap" to "Cześć")).apply(captioned)
+        val translationLayer = translated.layers.last().id
+        val locked = translated.copy(
+            layers = translated.layers.map {
+                if (it.id == translationLayer) it.copy(locked = true) else it
+            },
+        )
+        compose.setContent {
+            ClipraTheme { CaptionsSetupScreen(state.copy(project = locked), actions()) }
+        }
+        compose.onNodeWithText("That layer is locked").assertExists()
+        compose.onNodeWithTag("captions-generate").assertIsNotEnabled()
+    }
+
+    /**
+     * `replacingLocked` follows only the captions Generate would replace (#414): a lock on
+     * another clip's captions, or on the source's own layer, does not block it.
+     */
+    @Test
+    fun replacingLockedFollowsOnlyTheCaptionsGenerateWouldReplace() {
+        fun caption(id: String) = Clip(
+            id = id,
+            type = ClipType.Caption,
+            startUs = 0,
+            durationUs = 1_000_000,
+            caption = CaptionSpec(emptyList()),
+        )
+
+        // R1: the clip's own captions on a locked layer.
+        val r1 = project.copy(
+            layers = project.layers + Layer("L4", clips = listOf(caption("cap-a")), locked = true),
+            links = listOf(LinkGroup("g1", listOf("a", "cap-a"))),
+        )
+        assertTrue(state.copy(project = r1).replacingLocked)
+
+        // R4: another clip's captions on their own locked layer; Main clips listens to "a".
+        val r4 = project.copy(
+            layers = project.layers + Layer("L4", clips = listOf(caption("cap-c")), locked = true),
+            links = listOf(LinkGroup("g2", listOf("c", "cap-c"))),
+        )
+        assertFalse(state.copy(project = r4).replacingLocked)
+
+        // R5: the source's own layer locked, with no caption linked to it yet.
+        val r5 = project.copy(
+            layers = project.layers.map { if (it.id == "L1") it.copy(locked = true) else it },
+        )
+        assertFalse(state.copy(project = r5).replacingLocked)
+
+        // R8: a detached sound's locked captions, linked to the sound alone, not to its video.
+        val video = Clip(
+            id = "v",
+            type = ClipType.Video,
+            startUs = 0,
+            durationUs = 5_000_000,
+            source = MediaRef("talk2", 0, 5_000_000),
+        )
+        val sound = Clip(
+            id = "snd",
+            type = ClipType.Audio,
+            startUs = 0,
+            durationUs = 5_000_000,
+            source = MediaRef("voice", 0, 5_000_000),
+        )
+        val r8 = Project(
+            id = "p2",
+            name = "p2",
+            media = listOf(
+                MediaAsset("talk2", "content://4", MediaKind.Video, hasAudio = true),
+                MediaAsset("voice", "content://3", MediaKind.Audio, hasAudio = true),
+            ),
+            layers = listOf(
+                Layer("L1", clips = listOf(video)),
+                Layer("L3", clips = listOf(sound)),
+                Layer("L4", clips = listOf(caption("cap-snd")), locked = true),
+            ),
+            links = listOf(
+                LinkGroup("g-video-sound", listOf("v", "snd")),
+                LinkGroup("g-sound-caption", listOf("snd", "cap-snd")),
+            ),
+        )
+        // Main clips listens to the video, which doesn't reach the caption in one hop.
+        assertFalse(state.copy(project = r8).replacingLocked)
+        // Voiceover listens to the sound itself, which does.
+        assertTrue(state.copy(project = r8, listenTo = ListenTo.Voiceover).replacingLocked)
+    }
+
+    /** `importLocked` says the layer is locked, not that the file was unreadable (#414). */
+    @Test
+    fun importLockedShowsThatTheLayerIsLockedInsteadOfUnreadable() {
+        Locale.setDefault(Locale.US)
+        compose.setContent {
+            ClipraTheme { CaptionsSetupScreen(state.copy(importLocked = true), actions()) }
+        }
+        compose.onNodeWithText("That layer is locked").assertExists()
+        compose.onNodeWithText("Couldn't read captions from that file").assertDoesNotExist()
     }
 
     /** The design state in Polish, to see that every label fits (#76). */

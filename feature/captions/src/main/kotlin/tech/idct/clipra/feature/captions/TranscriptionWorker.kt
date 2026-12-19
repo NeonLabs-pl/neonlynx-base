@@ -12,6 +12,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -24,9 +25,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.data.project.OpenProjects
+import tech.idct.clipra.core.data.project.ProjectSession
 import tech.idct.clipra.core.designsystem.icon.ClipraIcons
 import tech.idct.clipra.core.engine.media.Transcriber
 import tech.idct.clipra.core.model.CaptionOptions
+import tech.idct.clipra.core.model.Transcript
 import tech.idct.clipra.core.model.edit.AllOf
 import tech.idct.clipra.core.model.edit.CreateCaptions
 import tech.idct.clipra.core.model.edit.SetTranscripts
@@ -99,8 +102,7 @@ class TranscriptionWorker @AssistedInject constructor(
                     stopped = { isStopped },
                 )
             }
-            session.edit(AllOf(SetTranscripts(transcripts, options), CreateCaptions(clipIds)))
-            Result.success(workDataOf(KEY_WORDS to transcripts.sumOf { it.words.size }))
+            store(session, transcripts, clipIds, options)
         } catch (_: Transcriber.Cancelled) {
             Result.failure()
         } finally {
@@ -150,12 +152,35 @@ class TranscriptionWorker @AssistedInject constructor(
         private const val KEY_FILLERS = "fillers"
         private const val KEY_NEW_LAYER = "newLayer"
         private const val KEY_PROGRESS = "progress"
-        private const val KEY_WORDS = "words"
+        internal const val KEY_WORDS = "words"
         private const val CHANNEL = "captions"
         private const val NOTIFICATION_ID = 4100
         private const val PROGRESS_MS = 300L
 
         private fun name(projectId: String) = "transcribe-$projectId"
+
+        /**
+         * Stores [transcripts] and the captions made from [clipIds] (#414): a refused edit (a
+         * locked layer the captions or their translations are on) leaves the project as it was
+         * and fails the work, instead of reporting success for a transcript it never stored.
+         */
+        internal fun store(
+            session: ProjectSession,
+            transcripts: List<Transcript>,
+            clipIds: List<String>,
+            options: CaptionOptions,
+        ): ListenableWorker.Result {
+            val refused = session.edit(
+                AllOf(SetTranscripts(transcripts, options), CreateCaptions(clipIds)),
+            )
+            return if (refused != null) {
+                ListenableWorker.Result.failure()
+            } else {
+                ListenableWorker.Result.success(
+                    workDataOf(KEY_WORDS to transcripts.sumOf { it.words.size }),
+                )
+            }
+        }
 
         /** Starts transcribing, replacing a transcription of the same project. */
         fun start(context: Context, request: TranscriptionRequest) {

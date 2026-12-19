@@ -2,6 +2,7 @@ package tech.idct.clipra.core.model.edit
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tech.idct.clipra.core.model.CaptionOptions
@@ -234,5 +235,44 @@ class CaptionCommandsTest {
         val segments = CaptionSegments.split(long, maxChars = 30)
         assertTrue(segments.all { s -> s.joinToString(" ") { it.text }.length <= 30 })
         assertEquals(12, segments.sumOf { it.size })
+    }
+
+    // #414: a run again over captions on a locked layer is refused and changes nothing, instead
+    // of transcribing and throwing the result away.
+    @Test
+    fun runningAgainOverCaptionsOnALockedLayerIsRefusedAndChangesNothing() {
+        val first = CreateCaptions(listOf("src"), newId = newId).apply(project())
+        val home = first.layers.last().id
+        val locked = SetLayerLocked(home, true).apply(first)
+        val history = EditHistory(locked)
+        val transcripts = listOf(Transcript("src", "en", listOf(w("Hi.", 1.0, 1.5))))
+        val command = AllOf(
+            SetTranscripts(transcripts, CaptionOptions()),
+            CreateCaptions(listOf("src"), newId = newId),
+        )
+        val error = assertThrows(EditRejected::class.java) { history.apply(command) }
+        assertEquals(EditRejected.Reason.LayerLocked, error.reason)
+        assertEquals(locked, history.project)
+    }
+
+    @Test
+    fun runningAgainOverATranslationOnALockedLayerIsRefusedAndChangesNothing() {
+        val first = CreateCaptions(listOf("src"), newId = newId).apply(project())
+        val translated = TranslateCaptions(
+            "pl",
+            first.originalCaptions().associate { it.id to "Cześć" },
+            newId,
+        ).apply(first)
+        val translationLayer = translated.layers.last().id
+        val locked = SetLayerLocked(translationLayer, true).apply(translated)
+        val history = EditHistory(locked)
+        val transcripts = listOf(Transcript("src", "en", listOf(w("Hi.", 1.0, 1.5))))
+        val command = AllOf(
+            SetTranscripts(transcripts, CaptionOptions()),
+            CreateCaptions(listOf("src"), newId = newId),
+        )
+        val error = assertThrows(EditRejected::class.java) { history.apply(command) }
+        assertEquals(EditRejected.Reason.LayerLocked, error.reason)
+        assertEquals(locked, history.project)
     }
 }

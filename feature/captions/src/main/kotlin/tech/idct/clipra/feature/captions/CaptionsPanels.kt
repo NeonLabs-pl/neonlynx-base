@@ -419,7 +419,7 @@ private fun TranscribeTab(
         PrimaryButton(
             text = generateText(state, stringResource(idle, state.model.name)),
             onClick = actions.onGenerate,
-            enabled = !state.running && state.sources.isNotEmpty(),
+            enabled = !state.running && state.sources.isNotEmpty() && !state.replacingLocked,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("captions-generate"),
