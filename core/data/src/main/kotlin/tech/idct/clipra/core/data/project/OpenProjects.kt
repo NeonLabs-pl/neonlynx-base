@@ -1,8 +1,10 @@
 package tech.idct.clipra.core.data.project
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.data.di.ApplicationScope
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,9 +49,14 @@ class OpenProjects @Inject constructor(
      * no undo history bring a link back, and no import be about to place one. A session kept
      * open counts as open, since its unsaved edits may link them. Both happen under the lock
      * [acquire] takes, so a project opened meanwhile waits, and a project closing at the same
-     * time can't save its last edits after the links were read.
+     * time can't save its last edits after the links were read. Runs to the end even when its
+     * caller's coroutine is cancelled, as a stopped transcription's `finally` is (#416).
      */
     suspend fun release(id: String) {
+        withContext(NonCancellable) { releaseNow(id) }
+    }
+
+    private suspend fun releaseNow(id: String) {
         mutex.withLock {
             val entry = open[id] ?: return
             entry.users--
