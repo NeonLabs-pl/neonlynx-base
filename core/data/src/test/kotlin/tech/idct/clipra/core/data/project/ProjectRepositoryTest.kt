@@ -21,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -229,6 +230,130 @@ class ProjectRepositoryTest {
         assertEquals("Renamed", repository.load(project.id)!!.name)
         assertNotSame(editor, open.acquire(project.id))
         assertNull(open.acquire("missing"))
+    }
+
+    /**
+     * A transcription worker releases the project in the `finally` of a coroutine WorkManager
+     * cancelled first (#416). With nothing unsaved, the release still closes the session: the
+     * copies no project links are deleted, and reopening from Home starts a working session,
+     * not the half-closed one.
+     */
+    @Test
+    fun releaseFinishesAfterItsCallerIsCancelled() = runTest {
+        val project = repository.create("Captions", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val unlinked = copy("unlinked.mp4")
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire(project.id)!!
+            try {
+                awaitCancellation()
+            } finally {
+                open.release(project.id)
+                released = true
+            }
+        }
+        runCurrent()
+
+        worker.cancel()
+        worker.join()
+
+        assertTrue(released)
+        assertFalse(unlinked.exists())
+        val reopened = open.acquire(project.id)!!
+        assertNotSame(workerSession, reopened)
+        assertTrue(reopened.work.isActive)
+        reopened.edit { it.copy(name = "Renamed") }
+        advanceTimeBy(2_000)
+        assertEquals("Renamed", repository.load(project.id)!!.name)
+    }
+
+    /**
+     * Same as [releaseFinishesAfterItsCallerIsCancelled], but the worker leaves an edit the
+     * autosaver hasn't written yet (#416): the release still saves it, right in the cancelled
+     * `finally`, with no time passing for the autosaver's own delay.
+     */
+    @Test
+    fun releaseStillSavesAnUnflushedEditAfterItsCallerIsCancelled() = runTest {
+        val project = repository.create("Captions", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire(project.id)!!
+            workerSession.edit { it.copy(name = "Transcribed") }
+            try {
+                awaitCancellation()
+            } finally {
+                open.release(project.id)
+                released = true
+            }
+        }
+        runCurrent()
+
+        worker.cancel()
+        worker.join()
+
+        assertTrue(released)
+        assertEquals("Transcribed", repository.load(project.id)!!.name)
+        assertNotSame(workerSession, open.acquire(project.id))
+    }
+
+    /**
+     * Same as [releaseFinishesAfterItsCallerIsCancelled], but the lock is busy when the worker's
+     * caller is cancelled (another screen is opening a project and reading its file under the
+     * lock, #416): the release waits the lock out instead of throwing at that suspension.
+     */
+    @Test
+    fun releaseWaitsOutABusyLockAfterItsCallerIsCancelled() = runTest {
+        val disk = HeldDispatcher()
+        val files = ProjectFiles(directory)
+        val slow = ProjectRepository(files, NoIndex, { now }, disk, copies, recordings)
+        files.write(Project(id = "a", name = "A"))
+        files.write(Project(id = "b", name = "B"))
+        val open = OpenProjects(slow, backgroundScope)
+        val step = {
+            repeat(20) {
+                runCurrent()
+                disk.runHeld()
+            }
+        }
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire("a")!!
+            try {
+                awaitCancellation()
+            } finally {
+                open.release("a")
+                released = true
+            }
+        }
+        step()
+
+        val openingB = async { open.acquire("b") }
+        runCurrent()
+        worker.cancel()
+        runCurrent()
+        step()
+
+        assertTrue(released)
+        assertNotNull(openingB.await())
+
+        val other = async { open.acquire("a") }
+        step()
+        val otherSession = other.await()!!
+        val otherRelease = launch { open.release("a") }
+        step()
+        assertTrue(otherRelease.isCompleted)
+        val reopening = async { open.acquire("a") }
+        step()
+        val reopened = reopening.await()!!
+
+        assertNotSame(workerSession, otherSession)
+        assertNotSame(workerSession, reopened)
+        assertNotSame(otherSession, reopened)
     }
 
     /**
