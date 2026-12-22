@@ -34,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import tech.idct.clipra.core.designsystem.adaptive.LocalWindowLayout
 import tech.idct.clipra.core.designsystem.adaptive.WindowLayout
+import tech.idct.clipra.core.designsystem.component.RenameProjectDialog
 import tech.idct.clipra.core.designsystem.placeholder.Board
 import tech.idct.clipra.core.engine.preview.PreviewPlayer
 import tech.idct.clipra.core.model.Cells
@@ -173,6 +174,9 @@ internal fun EditorRoute(
     viewModel: EditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Back closes the editor as Close does, saving first (#402). The boards and the voiceover
+    // panel below register their own Back later, so while one is open, Back closes it first.
+    BackHandler { viewModel.close(actions.onClose) }
     var playing by remember { mutableStateOf(false) }
     var layers by remember { mutableStateOf(false) }
     // The Layers board (#19, #20) over the editor, on the selected clip; null when closed.
@@ -228,6 +232,8 @@ internal fun EditorRoute(
     // Missing media (#216): the sheet that lists it, and the media a picker was opened for, kept
     // while the picker is in front (the editor can be recreated meanwhile).
     var missingSheet by rememberSaveable { mutableStateOf(false) }
+    // Rename project (#421), over the phone's and the tablet's editor alike.
+    var renaming by rememberSaveable { mutableStateOf(false) }
     var relinking by rememberSaveable { mutableStateOf<String?>(null) }
     val relinkPicked = { uri: Uri? ->
         val mediaId = relinking
@@ -483,10 +489,7 @@ internal fun EditorRoute(
         state.dpPerSecond
     }
     val callbacks = EditorCallbacks(
-        onClose = {
-            viewModel.flush()
-            actions.onClose()
-        },
+        onClose = { viewModel.close(actions.onClose) },
         onExport = {
             viewModel.flush()
             actions.onExport(project.id, state.playheadUs)
@@ -532,6 +535,12 @@ internal fun EditorRoute(
         onCopy = viewModel::copyClip,
         onCut = viewModel::cutClip,
         onPaste = viewModel::pasteClip,
+        onRename = {
+            whenNotRecording {
+                playing = false
+                renaming = true
+            }
+        },
         onFreeze = viewModel::freeze,
         onReverse = {
             if (selected?.hasSpeed() == true) {
@@ -810,6 +819,16 @@ internal fun EditorRoute(
             files = missing,
             onFind = findFile,
             onDismiss = { missingSheet = false },
+        )
+    }
+    if (renaming) {
+        RenameProjectDialog(
+            current = project.name,
+            onRename = {
+                viewModel.rename(it)
+                renaming = false
+            },
+            onDismiss = { renaming = false },
         )
     }
     state.relinkCandidate?.let { candidate ->

@@ -47,4 +47,27 @@ class EditHistory(initial: Project) {
         }
         return project
     }
+
+    /**
+     * Applies [change] to the current project and to every project kept for undo and redo, as
+     * one change from outside the editor, such as the name Home's Rename sets (#407): it adds no
+     * step, and no undo or redo can bring the old value back. A step that changed nothing but
+     * what [change] sets, such as a [RenameProject] before Home's Rename (#421), has nothing
+     * left to undo or redo, so it goes; every other step stays.
+     */
+    fun changeAll(change: (Project) -> Project): Project {
+        project = change(project)
+        undoStack.replaceAll { change(it) }
+        redoStack.replaceAll { change(it) }
+        undoStack.dropStepsToTheSame()
+        redoStack.dropStepsToTheSame()
+        return project
+    }
+
+    /** Each entry is a step to the next one, and the last a step to the current [project]. */
+    private fun ArrayDeque<Project>.dropStepsToTheSame() {
+        for (i in indices.reversed()) {
+            if (this[i] == (getOrNull(i + 1) ?: project)) removeAt(i)
+        }
+    }
 }

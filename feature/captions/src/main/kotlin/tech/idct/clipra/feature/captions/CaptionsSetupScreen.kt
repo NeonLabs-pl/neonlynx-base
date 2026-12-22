@@ -453,7 +453,7 @@ private fun GenerateBar(state: CaptionsSetupUiState, actions: CaptionsSetupActio
             text = generateText(state, stringResource(R.string.captions_generate)),
             onClick = actions.onGenerate,
             leadingIcon = ClipraIcons.Captions,
-            enabled = !running && state.sources.isNotEmpty(),
+            enabled = !running && state.sources.isNotEmpty() && !state.replacingLocked,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("captions-generate"),
@@ -515,8 +515,11 @@ internal fun generateText(state: CaptionsSetupUiState, idle: String): String {
 internal fun GenerateNote(state: CaptionsSetupUiState) {
     val colors = ClipraTheme.colors
     val failed = state.transcription is TranscriptionState.Failed && !state.running
+    val locked = state.importLocked || (state.replacingLocked && !state.running)
     val text = when {
         state.importFailed -> stringResource(R.string.captions_unreadable_srt)
+
+        locked -> stringResource(R.string.captions_locked)
 
         state.sources.isEmpty() && state.loaded -> stringResource(R.string.captions_no_sources)
 
@@ -530,7 +533,7 @@ internal fun GenerateNote(state: CaptionsSetupUiState) {
     Text(
         text = text,
         style = ClipraTheme.typography.caption,
-        color = if (failed || state.importFailed) colors.danger else colors.textSecondary,
+        color = if (failed || state.importFailed || locked) colors.danger else colors.textSecondary,
         textAlign = TextAlign.Center,
     )
 }

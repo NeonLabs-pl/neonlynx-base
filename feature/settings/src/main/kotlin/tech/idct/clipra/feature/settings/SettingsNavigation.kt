@@ -60,7 +60,7 @@ fun NavGraphBuilder.settingsScreens(actions: SettingsNavigationActions) {
 }
 
 @Composable
-private fun SettingsDestination(
+internal fun SettingsDestination(
     actions: SettingsNavigationActions,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {

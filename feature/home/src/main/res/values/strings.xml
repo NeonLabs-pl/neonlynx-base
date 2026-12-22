@@ -51,8 +51,6 @@
     <string name="home_file_save_failed">Couldn\'t save the project file</string>
     <string name="home_import_failed">Couldn\'t read that file</string>
     <string name="home_import_newer">This project is from a newer Clipra. Update the app to open it.</string>
-    <string name="home_rename_title">Rename project</string>
-    <string name="home_rename_label">Name</string>
     <string name="home_delete_title">Delete \"%1$s\"?</string>
     <string name="home_delete_body">This can\'t be undone. Your photos and videos in the Gallery stay where they are.</string>
     <string name="home_cancel">Cancel</string>

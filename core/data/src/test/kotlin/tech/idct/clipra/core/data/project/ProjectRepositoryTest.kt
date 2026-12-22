@@ -6,9 +6,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -19,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -53,6 +56,7 @@ import tech.idct.clipra.core.model.edit.AddClip
 import tech.idct.clipra.core.model.edit.EditRejected
 import tech.idct.clipra.core.model.edit.LayerTarget
 import tech.idct.clipra.core.model.edit.RelinkMedia
+import tech.idct.clipra.core.model.edit.RenameProject
 import tech.idct.clipra.core.model.edit.SetLayerLocked
 import java.io.File
 import java.net.URI
@@ -93,7 +97,25 @@ class ProjectRepositoryTest {
     }
 
     @After
-    fun tearDown() = database.close()
+    fun tearDown() {
+        readOnly.forEach { it.setWritable(true) }
+        database.close()
+    }
+
+    /** Project folders [full] made read-only; writable again after each test. */
+    private val readOnly = mutableListOf<File>()
+
+    /** Project [id] can't be saved any more, as on a full phone: its folder refuses writes. */
+    private fun full(id: String) {
+        val projectFolder = File(directory, id)
+        assertTrue(projectFolder.setWritable(false))
+        readOnly += projectFolder
+    }
+
+    /** Room again for project [id]: its folder takes writes. */
+    private fun room(id: String) {
+        File(directory, id).setWritable(true)
+    }
 
     @Test
     fun createdProjectsAppearOnHomeWithTheirFormat() = runTest {
@@ -209,6 +231,440 @@ class ProjectRepositoryTest {
         assertEquals("Renamed", repository.load(project.id)!!.name)
         assertNotSame(editor, open.acquire(project.id))
         assertNull(open.acquire("missing"))
+    }
+
+    /**
+     * A transcription worker releases the project in the `finally` of a coroutine WorkManager
+     * cancelled first (#416). With nothing unsaved, the release still closes the session: the
+     * copies no project links are deleted, and reopening from Home starts a working session,
+     * not the half-closed one.
+     */
+    @Test
+    fun releaseFinishesAfterItsCallerIsCancelled() = runTest {
+        val project = repository.create("Captions", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val unlinked = copy("unlinked.mp4")
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire(project.id)!!
+            try {
+                awaitCancellation()
+            } finally {
+                open.release(project.id)
+                released = true
+            }
+        }
+        runCurrent()
+
+        worker.cancel()
+        worker.join()
+
+        assertTrue(released)
+        assertFalse(unlinked.exists())
+        val reopened = open.acquire(project.id)!!
+        assertNotSame(workerSession, reopened)
+        assertTrue(reopened.work.isActive)
+        reopened.edit { it.copy(name = "Renamed") }
+        advanceTimeBy(2_000)
+        assertEquals("Renamed", repository.load(project.id)!!.name)
+    }
+
+    /**
+     * Same as [releaseFinishesAfterItsCallerIsCancelled], but the worker leaves an edit the
+     * autosaver hasn't written yet (#416): the release still saves it, right in the cancelled
+     * `finally`, with no time passing for the autosaver's own delay.
+     */
+    @Test
+    fun releaseStillSavesAnUnflushedEditAfterItsCallerIsCancelled() = runTest {
+        val project = repository.create("Captions", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire(project.id)!!
+            workerSession.edit { it.copy(name = "Transcribed") }
+            try {
+                awaitCancellation()
+            } finally {
+                open.release(project.id)
+                released = true
+            }
+        }
+        runCurrent()
+
+        worker.cancel()
+        worker.join()
+
+        assertTrue(released)
+        assertEquals("Transcribed", repository.load(project.id)!!.name)
+        assertNotSame(workerSession, open.acquire(project.id))
+    }
+
+    /**
+     * Same as [releaseFinishesAfterItsCallerIsCancelled], but the lock is busy when the worker's
+     * caller is cancelled (another screen is opening a project and reading its file under the
+     * lock, #416): the release waits the lock out instead of throwing at that suspension.
+     */
+    @Test
+    fun releaseWaitsOutABusyLockAfterItsCallerIsCancelled() = runTest {
+        val disk = HeldDispatcher()
+        val files = ProjectFiles(directory)
+        val slow = ProjectRepository(files, NoIndex, { now }, disk, copies, recordings)
+        files.write(Project(id = "a", name = "A"))
+        files.write(Project(id = "b", name = "B"))
+        val open = OpenProjects(slow, backgroundScope)
+        val step = {
+            repeat(20) {
+                runCurrent()
+                disk.runHeld()
+            }
+        }
+        var released = false
+        lateinit var workerSession: ProjectSession
+        val worker = launch {
+            workerSession = open.acquire("a")!!
+            try {
+                awaitCancellation()
+            } finally {
+                open.release("a")
+                released = true
+            }
+        }
+        step()
+
+        val openingB = async { open.acquire("b") }
+        runCurrent()
+        worker.cancel()
+        runCurrent()
+        step()
+
+        assertTrue(released)
+        assertNotNull(openingB.await())
+
+        val other = async { open.acquire("a") }
+        step()
+        val otherSession = other.await()!!
+        val otherRelease = launch { open.release("a") }
+        step()
+        assertTrue(otherRelease.isCompleted)
+        val reopening = async { open.acquire("a") }
+        step()
+        val reopened = reopening.await()!!
+
+        assertNotSame(workerSession, otherSession)
+        assertNotSame(workerSession, reopened)
+        assertNotSame(otherSession, reopened)
+    }
+
+    /**
+     * The last release of a project that can't be saved (#402) keeps its session: once there is
+     * room again the retry saves the edit, and opening the project gets the same session back,
+     * with its undo history.
+     */
+    @Test
+    fun aProjectThatCannotBeSavedStaysOpenWithItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+
+        open.release(project.id)
+        assertEquals("Lisbon weekend", repository.load(project.id)!!.name)
+
+        room(project.id)
+        advanceTimeBy(6_000)
+        assertEquals("Lisbon, day one", repository.load(project.id)!!.name)
+        val again = open.acquire(project.id)!!
+        assertSame(session, again)
+        assertTrue(again.state.value.canUndo)
+    }
+
+    /**
+     * Home's Rename of a kept project after its retry saved it (#407): opened again, the project
+     * shows the new name, and its next edit saves that name, not the old one.
+     */
+    @Test
+    fun aKeptProjectRenamedOnHomeOpensAndSavesWithTheNewName() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit(SetLayerLocked("L1", true))
+        open.release(project.id)
+        room(project.id)
+        advanceTimeBy(6_000)
+        assertTrue(repository.load(project.id)!!.layers.single().locked)
+
+        open.rename(project.id, "Porto trip")
+        val again = open.acquire(project.id)!!
+        assertEquals("Porto trip", again.project.name)
+        again.edit(SetLayerLocked("L1", false))
+        assertTrue(again.flush())
+
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertFalse(repository.load(project.id)!!.layers.single().locked)
+        assertEquals("Porto trip", again.project.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+    }
+
+    /**
+     * Home's Rename while someone holds the project, as a transcription does (#407): the
+     * session's autosave writes the new name before any edit, and the holder's edit, save and
+     * release keep it.
+     */
+    @Test
+    fun aProjectRenamedWhileHeldIsSavedWithTheNewName() = runTest {
+        val project = repository.create("Captioned", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val worker = open.acquire(project.id)!!
+
+        open.rename(project.id, "Porto trip")
+        advanceTimeBy(2_000)
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        assertEquals("Porto trip", worker.project.name)
+
+        worker.edit(SetLayerLocked("L1", true))
+        assertTrue(worker.flush())
+        open.release(project.id)
+
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+    }
+
+    /** A rename is no undo step: Undo and Redo of an earlier edit keep the new name (#407). */
+    @Test
+    fun undoAndRedoAfterARenameKeepTheNewName() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit(SetLayerLocked("L1", true))
+
+        open.rename(project.id, "Porto trip")
+        session.undo()
+        assertEquals("Porto trip", session.project.name)
+        assertFalse(session.project.layers.single().locked)
+        assertTrue(session.flush())
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+
+        session.redo()
+        assertEquals("Porto trip", session.project.name)
+        assertTrue(session.project.layers.single().locked)
+        assertTrue(session.flush())
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+    }
+
+    /** An edit undone before the rename can still be redone, with the new name (#407). */
+    @Test
+    fun anEditUndoneBeforeARenameCanStillBeRedone() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        session.edit(SetLayerLocked("L1", true))
+        session.undo()
+
+        open.rename(project.id, "Porto trip")
+        assertTrue(session.state.value.canRedo)
+        session.redo()
+
+        assertEquals("Porto trip", session.project.name)
+        assertTrue(session.project.layers.single().locked)
+    }
+
+    /** Renaming a project open with no edits leaves nothing to undo (#407). */
+    @Test
+    fun aRenameOfAnOpenProjectLeavesNothingToUndo() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+
+        open.rename(project.id, "Porto trip")
+
+        assertEquals("Porto trip", session.project.name)
+        assertFalse(session.state.value.canUndo)
+        assertFalse(session.state.value.canRedo)
+    }
+
+    /**
+     * A rename in the editor is an edit (#421): it is saved, and Undo takes it back. Home's Rename
+     * of the project while it is still open then leaves no step that does nothing.
+     */
+    @Test
+    fun aRenameInTheEditorIsAnUndoStepUntilHomeRenamesTheProject() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+
+        session.edit(RenameProject("Porto trip"))
+        assertTrue(session.flush())
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        session.undo()
+        assertEquals("Lisbon weekend", session.project.name)
+        session.redo()
+
+        open.rename(project.id, "Faro")
+        assertEquals("Faro", session.project.name)
+        assertFalse(session.state.value.canUndo)
+    }
+
+    /**
+     * Home's Rename of a kept project that still can't be saved (#407): nothing fails, the file
+     * keeps its old name, and once there is room the new name is saved with the kept edit.
+     */
+    @Test
+    fun aKeptProjectThatStillCannotBeSavedIsRenamedWithItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit(SetLayerLocked("L1", true))
+        open.release(project.id)
+
+        open.rename(project.id, "Porto trip")
+        assertEquals("Lisbon weekend", repository.load(project.id)!!.name)
+        assertEquals("Porto trip", session.project.name)
+
+        room(project.id)
+        advanceTimeBy(6_000)
+        val saved = repository.load(project.id)!!
+        assertEquals("Porto trip", saved.name)
+        assertTrue(saved.layers.single().locked)
+    }
+
+    /** With no session open, the rename goes to the file, as before #407. */
+    @Test
+    fun aProjectNoOneHasOpenIsRenamedInItsFile() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+
+        open.rename(project.id, "Porto trip")
+
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        assertEquals("Porto trip", open.acquire(project.id)!!.project.name)
+    }
+
+    /**
+     * The release stops the kept session's running work (#336), but not the session's work scope:
+     * opened again, it takes new work, so Follow face still searches there.
+     */
+    @Test
+    fun aKeptSessionsWorkStopsAndTakesNewWorkOnceOpenedAgain() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+        val running = session.work.launch { awaitCancellation() }
+        runCurrent()
+
+        open.release(project.id)
+
+        assertTrue(running.isCancelled)
+        val again = open.acquire(project.id)!!
+        assertSame(session, again)
+        assertTrue(again.work.isActive)
+        var ran = false
+        again.work.launch { ran = true }
+        runCurrent()
+        assertTrue(ran)
+    }
+
+    /** A copy only the kept, unsaved edits link stays: the kept session counts as open (#361). */
+    @Test
+    fun aCopyOnlyAKeptProjectsEditsLinkStays() = runTest {
+        val project = repository.create("Shared", Format())
+        val copy = copy("abc.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(media = listOf(linking("abc", copy))) }
+
+        open.release(project.id)
+
+        assertTrue(copy.exists())
+    }
+
+    /**
+     * A kept project closes at the next last release of any project once it saves, not before,
+     * and then the copies no project links go.
+     */
+    @Test
+    fun theNextLastReleaseClosesAKeptProjectOnceItSaves() = runTest {
+        val kept = repository.create("Kept", Format())
+        val other = repository.create("Other", Format())
+        val unlinked = copy("unlinked.mp4")
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(kept.id)!!
+        full(kept.id)
+        session.edit { it.copy(name = "Kept, edited") }
+        open.release(kept.id)
+
+        // Still no room: the other project's release leaves it open.
+        open.acquire(other.id)!!
+        open.release(other.id)
+        assertTrue(unlinked.exists())
+        assertSame(session, open.acquire(kept.id))
+        open.release(kept.id)
+
+        room(kept.id)
+        advanceTimeBy(6_000)
+        open.acquire(other.id)!!
+        open.release(other.id)
+
+        assertFalse(unlinked.exists())
+        assertEquals("Kept, edited", repository.load(kept.id)!!.name)
+        assertNotSame(session, open.acquire(kept.id))
+    }
+
+    /** Home's Delete of a kept project drops its session: no retry writes it back (#402). */
+    @Test
+    fun deletingAKeptProjectDropsItsEdits() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+        full(project.id)
+        session.edit { it.copy(name = "Lisbon, day one") }
+        open.release(project.id)
+
+        room(project.id)
+        open.delete(project.id)
+        advanceTimeBy(12_000)
+
+        assertNull(repository.load(project.id))
+        assertFalse(File(directory, project.id).exists())
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
+        assertNull(open.acquire(project.id))
+    }
+
+    /**
+     * A project deleted while someone still holds it, as a transcription does: what that holder
+     * edits, saves and releases afterwards writes nothing back (#402).
+     */
+    @Test
+    fun aProjectDeletedWhileHeldIsNotWrittenBack() = runTest {
+        val project = repository.create("Captioned", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val worker = open.acquire(project.id)!!
+
+        open.delete(project.id)
+        assertFalse(worker.work.isActive)
+        worker.edit { it.copy(name = "Captioned, with captions") }
+        advanceTimeBy(2_000)
+        assertTrue(worker.flush())
+        open.release(project.id)
+        advanceTimeBy(12_000)
+
+        assertNull(repository.load(project.id))
+        assertFalse(File(directory, project.id).exists())
+        assertEquals(emptyList<ProjectSummary>(), repository.observeRecent().first())
     }
 
     /**

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,7 +19,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import tech.idct.clipra.core.data.project.ProjectRepository
+import tech.idct.clipra.core.data.di.ApplicationScope
+import tech.idct.clipra.core.data.project.OpenProjects
+import tech.idct.clipra.core.data.project.ProjectSession
 import tech.idct.clipra.core.data.settings.SettingsRepository
 import tech.idct.clipra.core.engine.encoder.VideoEncoders
 import tech.idct.clipra.core.engine.export.MissingOriginals
@@ -62,16 +65,18 @@ data class ExportUiState(
 class ExportViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val cache: MediaCache,
-    private val projects: ProjectRepository,
+    private val projects: OpenProjects,
     private val proStore: ProStore,
     private val settings: SettingsRepository,
     exportAds: ExportAds,
+    @param:ApplicationScope private val appScope: CoroutineScope,
     savedState: SavedStateHandle,
 ) : ViewModel() {
     private val projectId: String? = savedState.get<String>("projectId")
     private val playheadUs: Long = savedState.get<Long>("playheadUs") ?: 0L
     private val mutableState = MutableStateFlow(ExportUiState())
     private val stills by lazy { StillRenderer(context) }
+    private var session: ProjectSession? = null
     private var previewJob: Job? = null
     private var coverJob: Job? = null
     private var startJob: Job? = null
@@ -80,7 +85,9 @@ class ExportViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val project = projectId?.let { projects.load(it) } ?: return@launch
+            val opened = projectId?.let { projects.acquire(it) } ?: return@launch
+            session = opened
+            val project = opened.project
             // A project's first export starts from the defaults in Settings (#74).
             val wanted = project.exportSettings ?: settings.exportDefaults.first().copy(
                 resolution = project.format.resolution,
@@ -161,7 +168,10 @@ class ExportViewModel @Inject constructor(
         null
     }
 
-    override fun onCleared() = stills.release()
+    override fun onCleared() {
+        stills.release()
+        if (session != null && projectId != null) appScope.launch { projects.release(projectId) }
+    }
 
     /**
      * Export to Gallery: checks that every clip's original can be read (#212), then remembers
@@ -200,7 +210,11 @@ class ExportViewModel @Inject constructor(
 
     private suspend fun handOver(project: Project, onStarted: (projectId: String) -> Unit) {
         // A phone too full to save the settings is too full to export; the export says so.
-        runCatching { projects.save(project.copy(exportSettings = state.value.settings)) }
+        val chosen = state.value.settings
+        session?.let { open ->
+            open.changeAll { it.copy(exportSettings = chosen) }
+            open.flush()
+        }
         onStarted(project.id)
     }
 

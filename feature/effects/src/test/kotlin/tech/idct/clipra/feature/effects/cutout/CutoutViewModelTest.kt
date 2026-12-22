@@ -15,10 +15,10 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -69,6 +69,12 @@ class CutoutViewModelTest {
     private val boards = mutableListOf<CutoutViewModel>()
     private lateinit var cache: MediaCache
 
+    /**
+     * What the searches wait on. Held here: WorkManager holds a waiting worker only weakly,
+     * and a GC would end it (#389).
+     */
+    private val never = CompletableDeferred<ListenableWorker.Result>()
+
     /** The issue's 12 s green-screen take. */
     private val studio = MediaAsset(
         id = "studio",
@@ -90,7 +96,7 @@ class CutoutViewModelTest {
                 workerClassName: String,
                 workerParameters: WorkerParameters,
             ): ListenableWorker = object : CoroutineWorker(appContext, workerParameters) {
-                override suspend fun doWork(): Result = awaitCancellation()
+                override suspend fun doWork(): Result = never.await()
             }
         }
         WorkManagerTestInitHelper.initializeTestWorkManager(
@@ -187,7 +193,16 @@ class CutoutViewModelTest {
             .get()
 
     /** How many searches for the take's people are queued or running. */
-    private fun searching(): Int = searches().count { !it.state.isFinished }
+    private fun searching(): Int {
+        // A GC before every count: a search that only a GC could end would end here (#389).
+        repeat(5) {
+            System.gc()
+            System.runFinalization()
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        return searches().count { !it.state.isFinished }
+    }
 
     /** Runs the main looper until [done], while the board's work off the main thread ends. */
     private fun CutoutViewModel.awaitState(done: (CutoutUiState) -> Boolean): CutoutUiState {

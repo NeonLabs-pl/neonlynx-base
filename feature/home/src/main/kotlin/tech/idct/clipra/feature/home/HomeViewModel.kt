@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import tech.idct.clipra.core.data.project.OpenProjects
 import tech.idct.clipra.core.data.project.ProjectRepository
 import tech.idct.clipra.core.data.project.ProjectSummary
 import tech.idct.clipra.core.data.project.WallClock
@@ -22,6 +23,7 @@ import tech.idct.clipra.core.model.ProjectJson
 import tech.idct.clipra.core.models.AiModel
 import tech.idct.clipra.core.models.ModelManager
 import tech.idct.clipra.core.models.ModelStatus
+import java.io.FileNotFoundException
 import javax.inject.Inject
 
 /** What Home says once a project file is saved or imported (#339). */
@@ -41,6 +43,11 @@ sealed interface HomeMessage {
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val projects: ProjectRepository,
+    /**
+     * Renames and deletes through the open projects, so a project kept open can't be written
+     * back with its old name or after its delete (#402, #407).
+     */
+    private val open: OpenProjects,
     private val transfer: ProjectFileTransfer,
     private val clock: WallClock,
     /** The pictures in the project frames. */
@@ -70,7 +77,7 @@ class HomeViewModel @Inject constructor(
     // A phone too full to write can fail any of these; the list then stays as it was.
 
     fun rename(id: String, name: String) {
-        viewModelScope.launch { runCatching { projects.rename(id, name.trim()) } }
+        viewModelScope.launch { runCatching { open.rename(id, name.trim()) } }
     }
 
     fun duplicate(id: String, name: String) {
@@ -78,7 +85,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun delete(id: String) {
-        viewModelScope.launch { runCatching { projects.delete(id) } }
+        viewModelScope.launch { runCatching { open.delete(id) } }
     }
 
     private val mutableMessage = MutableStateFlow<HomeMessage?>(null)
@@ -94,7 +101,7 @@ class HomeViewModel @Inject constructor(
     fun saveFile(id: String) {
         viewModelScope.launch {
             mutableMessage.value = try {
-                val project = projects.load(id) ?: return@launch
+                val project = projects.load(id) ?: throw FileNotFoundException(id)
                 HomeMessage.Saved(transfer.save(project))
             } catch (cancelled: CancellationException) {
                 throw cancelled

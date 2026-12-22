@@ -1,8 +1,11 @@
 package tech.idct.clipra.feature.editor.tablet
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -10,6 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
@@ -23,6 +28,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -53,7 +59,9 @@ import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Resolution
 import tech.idct.clipra.core.model.TextSpec
 import tech.idct.clipra.feature.editor.EditorCallbacks
+import tech.idct.clipra.feature.editor.EditorTool
 import tech.idct.clipra.feature.editor.EditorUiState
+import tech.idct.clipra.feature.editor.textsCut
 import tech.idct.clipra.feature.editor.timeline.LayerHeaderActions
 import tech.idct.clipra.feature.editor.timeline.TimelineActions
 import tech.idct.clipra.feature.editor.transportProblems
@@ -241,6 +249,64 @@ class TabletEditorScreenTest {
             .assertExists()
     }
 
+    /** The header's texts stay whole at every tablet width, while proxies are made too (#379). */
+    @Test
+    fun theHeaderFitsEveryTabletWidth() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), headerAtEachWidth("auto-saved"))
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun theHeaderFitsEveryTabletWidthInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), headerAtEachWidth("zapis automatyczny"))
+    }
+
+    /** What is wrong with the header's texts at each width the issue measured, one line each. */
+    private fun headerAtEachWidth(lastPart: String): List<String> {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        TabletEditorScreen(
+                            state = state,
+                            playing = false,
+                            callbacks = callbacks,
+                            actions = actions,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val rows = listOf(840, 960, 1024, 1100, 1199, 1200, 1280).flatMap { dp ->
+            listOf(Triple(dp, 1f, false), Triple(dp, 1f, true))
+        } + listOf(Triple(840, 1.3f, false), Triple(1280, 1.3f, false), Triple(1280, 1.3f, true))
+        return rows.flatMap { (dp, scale, making) ->
+            width = dp.dp
+            fontScale = scale
+            state = state.copy(makingProxies = making)
+            compose.waitForIdle()
+            val percent = (scale * 100).roundToInt()
+            val note = if (making) " making proxies" else ""
+            val row = "$dp dp at $percent%$note"
+            // From 960 dp the whole line has room: its last part is shown, not only kept whole.
+            val line = compose.onNode(
+                hasText("×", substring = true) and hasAnyAncestor(hasTestTag("header")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            val whole = dp >= 960 && scale == 1f && !making
+            compose.textsCut(within = "header", oneLine = true).map { "$row: $it" } +
+                listOfNotNull(
+                    "$row: \"$line\" lacks its last part".takeIf {
+                        whole && !line.endsWith(lastPart)
+                    },
+                )
+        }
+    }
+
     @Test
     fun theColorTab() {
         state = state.copy(
@@ -418,6 +484,68 @@ class TabletEditorScreenTest {
     }
 
     /**
+     * At 115% and 130% font no text of the screen is cut, on each inspector tab of a video and of a
+     * sound, below and above 1200 dp (#388). File names and the clips' own words are the user's
+     * and may be shortened; the header has its own test (#379).
+     */
+    @Test
+    fun noTextIsCutAtLargerFonts() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), textsCutAtLargerFonts())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w1280dp-h800dp-land-mdpi")
+    fun noTextIsCutAtLargerFontsInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), textsCutAtLargerFonts())
+    }
+
+    /** The cut texts of each inspector tab, at each width and font scale, one line each. */
+    private fun textsCutAtLargerFonts(): List<String> {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        TabletEditorScreen(
+                            state = state,
+                            playing = false,
+                            callbacks = callbacks,
+                            actions = actions,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val users = project.media.map { it.displayName } +
+            project.layers.flatMap { it.clips }.mapNotNull { it.text?.text }
+        val tabs = isSelectable() and hasAnyAncestor(hasTestTag("inspector-tabs"))
+        return listOf("sunset", "guitar").flatMap { clip ->
+            listOf(840, 1199, 1280).flatMap { dp ->
+                listOf(1.15f, 1.3f).flatMap { scale ->
+                    state = state.copy(selectedClipId = clip)
+                    width = dp.dp
+                    fontScale = scale
+                    compose.waitForIdle()
+                    val count =
+                        compose.onAllNodes(tabs, useUnmergedTree = true).fetchSemanticsNodes().size
+                    (0 until count).flatMap { tab ->
+                        compose.onAllNodes(tabs, useUnmergedTree = true)[tab].performClick()
+                        compose.waitForIdle()
+                        val row = "$clip, tab ${tab + 1}, $dp dp at ${(scale * 100).roundToInt()}%"
+                        val header = compose.textsCut(within = "header")
+                        compose.textsCut()
+                            .filterNot { it in users || it in header }
+                            .map { "$row: $it" }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Below 1200 dp the rail's place and the inspector take turns beside the preview (#354): a
      * place opens in place of the inspector and stays while media is added, the open place gives
      * the side back, and tapping a clip or Speed brings the inspector.
@@ -461,6 +589,144 @@ class TabletEditorScreenTest {
         compose.onNodeWithTag("inspector:clip").assertExists()
         compose.onNodeWithTag("bin:tram.mp4").assertExists()
         compose.onNode(hasText("Media") and isSelectable()).assertIsSelected()
+    }
+
+    /** A timeline that selects as the editor does, for the turns' panel paths (#381). */
+    private val selecting = EditorCallbacks(
+        onClose = {}, onExport = {}, onTool = { calls += "tool:$it" },
+        onPlayPause = {}, onUndo = {}, onRedo = {}, onPickVisual = {},
+        onPickAudio = {}, onPickReplacement = {}, onSplit = {},
+        onDuplicate = {}, onDelete = {}, onFreeze = {}, onExtract = {},
+        onLayers = {}, onCrop = {}, onDismissMessage = {},
+        timeline = TimelineActions(
+            {},
+            {},
+            { state = state.copy(selectedClipId = it) },
+            { _, _, _ -> },
+            { _, _, _ -> },
+            {},
+        ),
+    )
+
+    /** Panels shaped as the app's: Captions with Edit by text (wide), a Text panel that selects. */
+    private val turnPanels = TabletPanels(
+        library = { tool ->
+            when (tool) {
+                EditorTool.Captions -> { scope, modifier ->
+                    Box(modifier.testTag("library:captions")) {
+                        Box(
+                            Modifier.size(80.dp).testTag("edit-by-text")
+                                .clickable { scope.onOpen(EditorTool.Transcript) },
+                        ) { Text("Edit by text") }
+                    }
+                }
+
+                EditorTool.Transcript -> { scope, modifier ->
+                    Box(modifier.testTag("library:transcript")) {
+                        Box(
+                            Modifier.size(80.dp).testTag("edit-by-text-done")
+                                .clickable { scope.onOpen(EditorTool.Captions) },
+                        ) { Text("Done") }
+                    }
+                }
+
+                EditorTool.Text -> { scope, modifier ->
+                    Box(modifier.testTag("library:text")) {
+                        Box(
+                            Modifier.size(80.dp).testTag("text-add")
+                                .clickable { scope.onSelect("day-one") },
+                        ) { Text("Add text") }
+                    }
+                }
+
+                else -> null
+            }
+        },
+        wide = { it == EditorTool.Transcript },
+        inspector = { place, _ ->
+            if (place == EditorTool.Captions) {
+                { _, modifier -> Box(modifier.testTag("captions-inspector")) }
+            } else {
+                null
+            }
+        },
+    )
+
+    private fun showTurns() {
+        Locale.setDefault(Locale.US)
+        compose.setContent {
+            ClipraTheme {
+                TabletEditorScreen(
+                    state = state,
+                    playing = false,
+                    callbacks = selecting,
+                    actions = actions,
+                    preview = {},
+                    panels = turnPanels,
+                )
+            }
+        }
+    }
+
+    /** The rail's item: the first selectable node of that name (the inspector's tabs come later). */
+    private fun rail(label: String) =
+        compose.onAllNodes(hasText(label) and isSelectable()).onFirst()
+
+    /** Edit by text's Done, after a clip tap, brings the Captions place back, lit (#381). */
+    @Test
+    @Config(qualifiers = "w960dp-h800dp-land-mdpi")
+    fun editByTextsDoneAfterAClipTapBringsTheCaptionsPlaceBack() {
+        showTurns()
+        rail("Captions").performClick()
+        compose.onNodeWithTag("edit-by-text").performClick()
+        compose.onNodeWithTag("clip:sunset").performClick()
+        compose.onNodeWithTag("edit-by-text-done").performClick()
+        compose.onNodeWithTag("library:captions").assertExists()
+        rail("Captions").assertIsSelected()
+        compose.onNodeWithTag("captions-inspector").assertDoesNotExist()
+        assertEquals("sunset", state.selectedClipId)
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h800dp-land-mdpi")
+    fun aSoundTappedInTheAudioPlaceBringsTheInspector() {
+        state = state.copy(selectedClipId = null)
+        showTurns()
+        rail("Audio").performClick()
+        compose.onNodeWithTag("sound:guitar").performClick()
+        compose.onNodeWithTag("inspector").assertExists()
+        compose.onNodeWithTag("audio-library").assertDoesNotExist()
+        assertEquals("guitar", state.selectedClipId)
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h800dp-land-mdpi")
+    fun aClipAPanelSelectsBringsTheInspector() {
+        state = state.copy(selectedClipId = null)
+        showTurns()
+        rail("Text").performClick()
+        compose.onNodeWithTag("text-add").performClick()
+        compose.onNodeWithTag("inspector").assertExists()
+        compose.onNodeWithTag("library:text").assertDoesNotExist()
+        assertEquals("day-one", state.selectedClipId)
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h800dp-land-mdpi")
+    fun withNothingSelectedANarrowWindowStartsOnTheBin() {
+        state = state.copy(selectedClipId = null)
+        show()
+        compose.onNodeWithTag("bin:tram.mp4").assertExists()
+        compose.onNodeWithTag("inspector").assertDoesNotExist()
+        compose.onNode(hasText("Media") and isSelectable()).assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w1199dp-h800dp-land-mdpi")
+    fun aWindowOf1199DpTakesTurns() {
+        show()
+        compose.onNodeWithTag("inspector:clip").assertExists()
+        compose.onNodeWithTag("bin:tram.mp4").assertDoesNotExist()
     }
 
     /** The editor in an 840 dp window, the narrowest tablet layout (#354). */

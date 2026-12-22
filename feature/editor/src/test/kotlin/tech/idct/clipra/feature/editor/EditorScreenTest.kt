@@ -13,19 +13,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,6 +39,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -362,6 +369,76 @@ class EditorScreenTest {
     }
 
     /**
+     * The header on narrow phones and at larger fonts, while proxies are made too (#391): no text
+     * cut, and the line ends with the proxies' state. The project's name is the user's and may be
+     * shortened.
+     */
+    @Test
+    fun theHeaderFitsNarrowPhones() {
+        Locale.setDefault(Locale.US)
+        val problems = headerAtEachSize(ready = "· proxies", making = "· making proxies")
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theHeaderFitsNarrowPhonesInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        val problems = headerAtEachSize(ready = "· proxy", making = "· tworzenie proxy")
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    /**
+     * What is wrong with the header at 360, 390 and 412 dp, each at 100, 115 and 130%, with the
+     * proxies ready and while they are made.
+     */
+    private fun headerAtEachSize(ready: String, making: String): List<String> {
+        var width by mutableStateOf(390.dp)
+        var fontScale by mutableFloatStateOf(1f)
+        var makingProxies by mutableStateOf(false)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(width).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                makingProxies = makingProxies,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        val rows = listOf(360, 390, 412).flatMap { dp ->
+            listOf(1f, 1.15f, 1.3f).flatMap { scale ->
+                listOf(false, true).map { Triple(dp, scale, it) }
+            }
+        }
+        return rows.flatMap { (dp, scale, proxies) ->
+            width = dp.dp
+            fontScale = scale
+            makingProxies = proxies
+            compose.waitForIdle()
+            val row = "$dp dp at ${(scale * 100).roundToInt()}%" +
+                if (proxies) " making proxies" else ""
+            val line = compose.onNode(
+                hasText("fps", substring = true) and hasAnyAncestor(hasTestTag("header")),
+                useUnmergedTree = true,
+            ).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            val state = if (proxies) making else ready
+            val cut = compose.textsCut(within = "header").filterNot { it == project.name }
+            cut.map { "$row: $it" } +
+                listOfNotNull("$row: \"$line\" lacks \"$state\"".takeIf { !line.endsWith(state) })
+        }
+    }
+
+    /**
      * Media the photo picker handed over under a number (#215), named by its kind and date taken,
      * or by its kind alone without a date. TalkBack says the type once.
      */
@@ -447,6 +524,47 @@ class EditorScreenTest {
         assertEquals(listOf("alfama", "tram"), tapped)
         // Clips whose media is in place have no such label.
         compose.onNodeWithTag("missing-label:sunset", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /**
+     * The project's name in the header is a button (#421) with a pencil after it, which stays
+     * whole and beside Export after a name too long for the header. TalkBack says what it does.
+     */
+    @Test
+    fun theProjectsNameAsksToRenameIt() {
+        Locale.setDefault(Locale.US)
+        var asked = 0
+        val long = "Lisbon weekend with Ana, Tomek and the tram that never came"
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(project = project.copy(name = long), loaded = true),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {}, onDuplicate = {}, onDelete = {}, onFreeze = {},
+                        onExtract = {}, onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({}, {}, {}, { _, _, _ -> }, { _, _, _ -> }, {}),
+                        onRename = { asked++ },
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        val name = compose.onNodeWithTag("header-title")
+        name.assertHeightIsAtLeast(48.dp).assertTextContains(long)
+        assertEquals(
+            "Rename project",
+            name.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+        val pencil = compose.onNodeWithTag("header-title-edit", useUnmergedTree = true)
+        pencil.assertIsDisplayed().assertWidthIsEqualTo(16.dp)
+        val export = compose.onNodeWithTag("export").getUnclippedBoundsInRoot()
+        assertTrue(pencil.getUnclippedBoundsInRoot().right <= export.left)
+
+        name.performClick()
+        assertEquals(1, asked)
     }
 
     @Test
@@ -1008,6 +1126,71 @@ class EditorScreenTest {
                 listOf()
             }
             (problems + centred).map { "$dp dp at ${(scale * 100).roundToInt()}%: $it" }
+        }
+    }
+
+    /**
+     * The tool strips' labels stay whole at 360 dp, at 100, 115 and 130% (#388): the main tools
+     * with nothing selected, and the clip tools of a video and of a sound. Each label also keeps
+     * 2 dp clear of its 60 dp tool's sides, so that neighbours never touch.
+     */
+    @Test
+    fun theToolStripsFitANarrowPhone() {
+        Locale.setDefault(Locale.US)
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    @Test
+    @Config(qualifiers = "pl-w390dp-h844dp-xhdpi")
+    fun theToolStripsFitANarrowPhoneInPolish() {
+        Locale.setDefault(Locale.forLanguageTag("pl-PL"))
+        assertEquals(emptyList<String>(), stripsAtEachSize())
+    }
+
+    /** The cut labels of the strip shown, for each selection and font scale, one line each. */
+    private fun stripsAtEachSize(): List<String> {
+        var selected by mutableStateOf<String?>(null)
+        var fontScale by mutableFloatStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                ClipraTheme {
+                    Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                        EditorScreen(
+                            state = EditorUiState(
+                                project = project,
+                                loaded = true,
+                                selectedClipId = selected,
+                                playheadUs = 7_120_000,
+                            ),
+                            playing = false,
+                            callbacks = noop,
+                            preview = {},
+                        )
+                    }
+                }
+            }
+        }
+        return listOf(null, "sunset", "guitar").flatMap { clip ->
+            listOf(1f, 1.15f, 1.3f).flatMap { scale ->
+                selected = clip
+                fontScale = scale
+                compose.waitForIdle()
+                val strip = if (clip == null) "main-tools" else "clip-tools"
+                val row = "${clip ?: "nothing"} at ${(scale * 100).roundToInt()}%"
+                val density = compose.density.density
+                val wide = compose.onAllNodes(
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult) and
+                        hasAnyAncestor(hasTestTag(strip)),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes().flatMap { node ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                    layouts
+                }.filter { (it.getLineRight(0) - it.getLineLeft(0)) / density > 56.5f }
+                    .map { "$row: ${it.layoutInput.text.text} wider than 56 dp" }
+                compose.textsCut(within = strip).map { "$row: $it" } + wide
+            }
         }
     }
 }

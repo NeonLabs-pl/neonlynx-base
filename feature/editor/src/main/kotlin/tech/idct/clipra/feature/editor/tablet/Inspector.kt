@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -48,6 +49,7 @@ import tech.idct.clipra.core.designsystem.component.LabelledSlider
 import tech.idct.clipra.core.designsystem.component.Segment
 import tech.idct.clipra.core.designsystem.component.SegmentedControl
 import tech.idct.clipra.core.designsystem.component.SegmentedStyle
+import tech.idct.clipra.core.designsystem.component.ShrinkToFit
 import tech.idct.clipra.core.designsystem.component.SwitchRow
 import tech.idct.clipra.core.designsystem.icon.ClipraIcons
 import tech.idct.clipra.core.model.Animation
@@ -437,15 +439,31 @@ private fun BlendPicker(blend: BlendMode, onBlend: (BlendMode) -> Unit, modifier
                     color = colors.textSecondary,
                     maxLines = 1,
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = blendLabel(blend),
-                    style = type.chip,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 6.dp),
-                )
-                ClipraIcon(icon = ClipraIcons.ChevronDown, contentDescription = null, size = 16.dp)
+                // The mode sits by the arrow and has the room up to the label: a longer name
+                // shrinks to fit it rather than being cut (#388).
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        text = blendLabel(blend),
+                        style = type.chip.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = ShrinkToFit(max = type.chip.fontSize, min = 9.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = 6.dp),
+                    )
+                    ClipraIcon(
+                        icon = ClipraIcons.ChevronDown,
+                        contentDescription = null,
+                        size = 16.dp,
+                    )
+                }
             }
         }
         DropdownMenu(

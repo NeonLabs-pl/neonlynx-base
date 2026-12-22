@@ -126,6 +126,8 @@ class EditorCallbacks(
     val onCopy: () -> Unit = {},
     val onCut: () -> Unit = {},
     val onPaste: () -> Unit = {},
+    /** Opens Rename project (#421), from the project's name in the header. */
+    val onRename: () -> Unit = {},
 )
 
 /**
@@ -169,8 +171,14 @@ fun EditorScreen(
             ScreenHeader(
                 title = project.name,
                 subtitle = formatLine(project.format, state.makingProxies),
+                // Beside Export a phone cuts the line (#391), and while proxies are made it is
+                // cut at every width, so the line gets its own line instead.
+                subtitleOwnLine = true,
                 navigation = HeaderNavigation.Close,
                 onNavigate = callbacks.onClose,
+                onTitle = callbacks.onRename,
+                onTitleLabel = stringResource(R.string.editor_rename),
+                modifier = Modifier.testTag("header"),
                 actions = {
                     PrimaryButton(
                         text = stringResource(R.string.editor_export),

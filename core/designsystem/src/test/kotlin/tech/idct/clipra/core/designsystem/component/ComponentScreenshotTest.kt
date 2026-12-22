@@ -57,7 +57,7 @@ class ComponentScreenshotTest {
     @Test
     fun colors() = capture { ColorsSample() }
 
-    // Taller than a phone: the whole icon set (88 icons, 18 rows) fits in the image.
+    // Taller than a phone: the whole icon set (89 icons, 18 rows) fits in the image.
     @Test
     @Config(qualifiers = "w390dp-h1000dp-xhdpi")
     fun icons() = capture { IconsSample() }

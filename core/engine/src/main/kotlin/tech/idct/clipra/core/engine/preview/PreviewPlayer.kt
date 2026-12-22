@@ -46,8 +46,8 @@ import kotlin.math.roundToInt
  *
  * A player that fails stays failed, even with a new composition, so the preview then builds a
  * new one at the same position, playing if it was (#348). After [PreviewRetries]' limit it gives
- * up: the last frame stays, playback stops and [onEnded] is called. The next [setProject] (an
- * edit) tries again.
+ * up: the last frame stays, playback stops and [onEnded] is called. [play] (the screen's Play)
+ * and the next [setProject] (an edit) try again, without counting against that limit.
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 class PreviewPlayer internal constructor(
@@ -137,7 +137,8 @@ class PreviewPlayer internal constructor(
     /**
      * After a player error (posted, so never inside the player's own callback): a new player at
      * the failed one's position, playing if it was, while [retries] allows; otherwise the last
-     * frame stays and the screen hears of the end, so its Play button works again.
+     * frame stays and the screen hears of the end, and shows Play again; a tap on it ([play]) or
+     * an edit tries again.
      */
     private fun recover() {
         val project = project
@@ -210,6 +211,11 @@ class PreviewPlayer internal constructor(
     }
 
     fun play() {
+        val project = project
+        // A failed player plays nothing: Play is the user's own retry, as an edit is.
+        if (player.playerError != null && project != null && !released) {
+            setProject(project, positionUs)
+        }
         if (hasComposition) player.playWhenReady = true
     }
 

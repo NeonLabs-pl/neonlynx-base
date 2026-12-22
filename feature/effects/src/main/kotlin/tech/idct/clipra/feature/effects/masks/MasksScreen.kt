@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -105,6 +106,7 @@ fun MasksScreen(
     val effectName = filterName(effectType)
     val outputShortSide = minOf(project.format.outputSize.width, project.format.outputSize.height)
     val asset = clip.source?.let { project.asset(it.mediaId) }
+    val fontScale = LocalDensity.current.fontScale
     ToolScaffold(
         header = {
             ScreenHeader(
@@ -114,6 +116,8 @@ fun MasksScreen(
                     stringResource(R.string.effects_mask_effect, effectName),
                     clipLabel(project, clip),
                 ),
+                // Beside the Done button a phone cuts it at larger fonts (#386); a tablet has room.
+                subtitleOwnLine = fontScale > 1f,
                 navigation = HeaderNavigation.Back,
                 onNavigate = actions.onBack,
                 actions = {
@@ -179,6 +183,7 @@ fun MasksScreen(
                                     icon = icon,
                                     contentDescription = null,
                                     tint = if (selected) colors.accent else colors.textPrimary,
+                                    size = 18.dp,
                                 )
                             },
                             modifier = Modifier
@@ -187,7 +192,35 @@ fun MasksScreen(
                         )
                     }
                 }
-                if (mask != null && shape != MaskShape.None) {
+                if (mask != null && shape != MaskShape.None && fontScale > 1f) {
+                    // Above 100% font Applies to takes the whole width and Invert moves to its
+                    // own row below it, so "Mosaic effect" still fits beside the chevron (#386).
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AppliesTo(
+                            effectName = effectName,
+                            choices = clip.effects.map { it.type }.filter(Filters::isFilter)
+                                .ifEmpty { listOf(MasksUiState.DEFAULT_EFFECT) },
+                            onPick = { actions.onMask(mask.copy(effect = it)) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.effects_mask_invert),
+                                style = ClipraTheme.typography.bodyStrong,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            ClipraSwitch(
+                                checked = mask.invert,
+                                onCheckedChange = { actions.onMask(mask.copy(invert = it)) },
+                                modifier = Modifier.testTag("mask-invert"),
+                            )
+                        }
+                    }
+                } else if (mask != null && shape != MaskShape.None) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -294,7 +327,8 @@ fun MasksScreen(
 
 /**
  * Follow face (#52): a switch with how it stands, "Tracked on the phone, frame by frame", how
- * far the tracking is, or how the last tracking ended without a path ([FollowFaces.Note]).
+ * far the tracking is, or how the last tracking ended without a path ([FollowFaces.Note]). On a
+ * phone narrower than about 375 dp the note wraps to a second line (#371).
  */
 @Composable
 private fun FollowFace(
@@ -310,7 +344,7 @@ private fun FollowFace(
     // The whole card toggles, as a switch row does.
     Row(
         modifier = modifier
-            .height(64.dp)
+            .heightIn(min = 64.dp)
             .clip(ClipraTheme.shapes.button)
             .background(colors.surface)
             .toggleable(value = on, role = Role.Switch, onValueChange = onFollowFace)
@@ -337,7 +371,7 @@ private fun FollowFace(
                 },
                 style = ClipraTheme.typography.caption,
                 color = if (warns) colors.danger else colors.textSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("mask-follow-note"),
             )
@@ -429,8 +463,7 @@ private fun AppliesTo(
                 Text(
                     text = stringResource(R.string.effects_mask_effect, effectName),
                     style = ClipraTheme.typography.bodyStrong,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                     modifier = Modifier.weight(1f),
                 )
                 ClipraIcon(icon = ClipraIcons.ChevronDown, contentDescription = null, size = 18.dp)

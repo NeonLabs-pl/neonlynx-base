@@ -7,7 +7,7 @@ import tech.idct.clipra.core.designsystem.R
  * The icon set: stroke icons on a 24 grid, drawn from the design snapshots in design/static/.
  * [Coffee], [Globe], [Heart] and [Mail] have no board (the About screen, #284), nor have
  * [CutLeft] and [CutRight] (the editor's quick actions, #293), nor [Cut] and [Paste] (the clip
- * tools, #340); they are drawn in the same style.
+ * tools, #340), nor [Edit] (the editor's header, #421); they are drawn in the same style.
  * Tint them with [ClipraIcon]. [Logo] keeps its own colours and [Crown] is only for Clipra Pro.
  */
 object ClipraIcons {
@@ -66,6 +66,9 @@ object ClipraIcons {
     @DrawableRes val Download = R.drawable.designsystem_ic_download
 
     @DrawableRes val Duplicate = R.drawable.designsystem_ic_duplicate
+
+    /** After a project's name that a tap renames (#421). */
+    @DrawableRes val Edit = R.drawable.designsystem_ic_edit
 
     @DrawableRes val EditByText = R.drawable.designsystem_ic_edit_by_text
 
@@ -226,6 +229,7 @@ object ClipraIcons {
         "delete" to Delete,
         "download" to Download,
         "duplicate" to Duplicate,
+        "edit" to Edit,
         "edit_by_text" to EditByText,
         "effects" to Effects,
         "export" to Export,

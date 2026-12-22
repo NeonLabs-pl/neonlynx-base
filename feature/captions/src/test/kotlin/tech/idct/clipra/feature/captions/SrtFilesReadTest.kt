@@ -71,6 +71,8 @@ class SrtFilesReadTest {
     @Test
     @Config(sdk = [29, 34], qualifiers = "pl")
     fun windows1250FileOnAPolishPhoneWithClipraInEnglish() = runBlocking {
+        // AppCompat keeps the JVM's default locale at Clipra's language on a phone (#369).
+        Locale.setDefault(Locale.ENGLISH)
         val bytes = srtText(plCue1, plCue2).toByteArray(Charset.forName("windows-1250"))
         val cues = SrtFiles.read(context.inLanguage("en"), file("probe-1250-en.srt", bytes))
         assertEquals(listOf(plCue1, plCue2), cues.map { it.text })
@@ -80,6 +82,8 @@ class SrtFilesReadTest {
     @Test
     @Config(sdk = [29, 34])
     fun windows1252FileOnAnEnglishPhoneWithClipraInPolish() = runBlocking {
+        // AppCompat keeps the JVM's default locale at Clipra's language on a phone (#369).
+        Locale.setDefault(Locale.forLanguageTag("pl"))
         val cue = "Café, naïve"
         val bytes = "1\r\n00:00:01,000 --> 00:00:02,000\r\n$cue\r\n\r\n"
             .toByteArray(Charset.forName("windows-1252"))

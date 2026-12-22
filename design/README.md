@@ -53,7 +53,7 @@ Phone boards are 390×844, tablet boards 1280×800. "States" lists the extra scr
 |---|---|---|---|
 | `Filters` | 24 filters incl. Mosaic, strength, categories | `looks` | Effects |
 | `Transitions` | 24 transitions, duration, categories | `motion` | Effects |
-| `Text` | Text card: colour, 12 effects, animations | | Text |
+| `Text` | Text card: colour, 11 effects, animations | | Text |
 | `Masks` | None, rectangle, oval; invert, feather, radius; follow face; keyframe | `rectangle-inverted` | Effects |
 | `Color` | Adjust, HSL, LUT; before and after split | `hsl`, `lut` | Effects |
 

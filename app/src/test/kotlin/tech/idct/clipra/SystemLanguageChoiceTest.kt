@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -35,6 +36,12 @@ class SystemLanguageChoiceTest {
 
         keepTheSystemsLanguageChoice(context)
         val marked = holderState()
+        // Android stops an app whose component state changes, unless told not to (#369): a
+        // first start after a choice on the system page would otherwise end at once.
+        assertEquals(
+            PackageManager.DONT_KILL_APP,
+            shadowOf(context.packageManager).getComponentEnabledSettingFlags(holder),
+        )
         syncAsAppCompatDoes()
 
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, marked)

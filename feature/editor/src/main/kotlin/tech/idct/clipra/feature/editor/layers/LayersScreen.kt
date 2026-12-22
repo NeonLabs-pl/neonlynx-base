@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,7 +63,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.designsystem.component.ClipraChip
 import tech.idct.clipra.core.designsystem.component.ClipraIcon
@@ -74,6 +72,7 @@ import tech.idct.clipra.core.designsystem.component.ScreenHeader
 import tech.idct.clipra.core.designsystem.component.Segment
 import tech.idct.clipra.core.designsystem.component.SegmentedControl
 import tech.idct.clipra.core.designsystem.component.SegmentedStyle
+import tech.idct.clipra.core.designsystem.component.ShrinkToFit
 import tech.idct.clipra.core.designsystem.icon.ClipraIcons
 import tech.idct.clipra.core.designsystem.theme.ClipraDimens
 import tech.idct.clipra.core.model.BlendMode
@@ -558,7 +557,7 @@ internal fun Option(
         border = androidx.compose.foundation.BorderStroke(ClipraDimens.BorderWidth, border),
     ) {
         Box(modifier = Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-            // Longer translations shrink to fit rather than being cut.
+            // Longer translations shrink to fit rather than being cut, at larger fonts too (#388).
             BasicText(
                 text = label,
                 style = type.copy(
@@ -566,7 +565,7 @@ internal fun Option(
                     textAlign = TextAlign.Center,
                 ),
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = type.fontSize),
+                autoSize = ShrinkToFit(max = type.fontSize, min = 9.dp),
             )
         }
     }
@@ -620,12 +619,13 @@ internal fun NumberField(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
+        // A label longer than its box shrinks to fit rather than breaking a word (#388).
+        BasicText(
             text = label,
-            style = type.caption,
-            color = colors.textSecondary,
+            style = type.caption.copy(color = colors.textSecondary),
             modifier = Modifier.width(labelWidth),
             maxLines = 2,
+            autoSize = ShrinkToFit(max = type.caption.fontSize, min = 9.dp),
         )
         BasicTextField(
             value = text,

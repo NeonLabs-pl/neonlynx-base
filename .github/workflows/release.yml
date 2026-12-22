@@ -1,33 +1,112 @@
-# Builds the signed release bundle for Google Play (#78) when a version tag (v1.2.3) is pushed.
-# The keys are secrets of the "release" environment (docs/release/publishing.md). The bundle and
-# the R8 mapping are attached to the run; they go to Play Console by hand.
+# Publishing a GitHub release puts that version on Google Play (#78): it runs the tests, builds
+# the signed bundle from the release's tag and rolls it out on the production track. A
+# pre-release does not: `released` fires for a full release, and for a pre-release that is later
+# promoted to one.
 #
+# Play gets the bundle (with the R8 mapping and the native symbols inside) and the "What's new",
+# nothing else; the store listing is still edited by hand. The notes come from
+# app/src/main/play/release-notes/<language>/<version>.txt and never from the GitHub release's
+# text, which is written for developers. StoreListingTest checks them.
+#
+# The keys are secrets of the "release" environment (docs/release/publishing.md, section 2).
 # Actions are pinned to commit SHAs, as in ci.yml. There is no Gradle cache: a release is built
 # from scratch.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [released]
+  # To retry a release whose upload failed, or to send one to a test track. The tag must already
+  # hold its release notes.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload, such as v1.2.3
+        required: true
+      track:
+        description: Play track
+        type: choice
+        options: [production, beta, alpha, internal]
+        default: production
 
 permissions:
   contents: read
 
+# Each upload is a Play "edit", and committing one makes every other open edit stale, so two
+# uploads at once fail each other. The second one waits.
 concurrency:
-  group: release-${{ github.ref }}
+  group: google-play
   cancel-in-progress: false
 
 jobs:
-  bundle:
-    name: Signed bundle
+  play:
+    name: Build and upload to Play
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     environment: release
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TRACK: ${{ inputs.track || 'production' }}
     steps:
+      # v1.2.3 becomes versionName 1.2.3 and versionCode 10203 (app/build.gradle.kts).
+      - name: Read the version from the tag
+        id: version
+        run: |
+          version="${TAG#v}"
+          if ! [[ "$TAG" == v* && "$version" =~ ^[0-9]{1,3}\.[0-9]{1,2}\.[0-9]{1,2}$ ]]; then
+            echo "::error::The tag $TAG is not v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Before anything slow, so a missing secret or notes file fails the run in seconds.
+      - name: Check that the secrets are set
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          CLIPRA_UPLOAD_KEYSTORE: ${{ secrets.CLIPRA_UPLOAD_KEYSTORE }}
+          CLIPRA_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.CLIPRA_UPLOAD_KEYSTORE_PASSWORD }}
+          CLIPRA_UPLOAD_KEY_ALIAS: ${{ secrets.CLIPRA_UPLOAD_KEY_ALIAS }}
+          CLIPRA_UPLOAD_KEY_PASSWORD: ${{ secrets.CLIPRA_UPLOAD_KEY_PASSWORD }}
+          CLIPRA_PLAY_LICENSE_KEY: ${{ secrets.CLIPRA_PLAY_LICENSE_KEY }}
+          CLIPRA_ADMOB_APP_ID: ${{ secrets.CLIPRA_ADMOB_APP_ID }}
+          CLIPRA_AD_UNIT_INTERSTITIAL: ${{ secrets.CLIPRA_AD_UNIT_INTERSTITIAL }}
+        run: |
+          missing=0
+          for name in PLAY_SERVICE_ACCOUNT_JSON CLIPRA_UPLOAD_KEYSTORE \
+              CLIPRA_UPLOAD_KEYSTORE_PASSWORD CLIPRA_UPLOAD_KEY_ALIAS \
+              CLIPRA_UPLOAD_KEY_PASSWORD CLIPRA_PLAY_LICENSE_KEY CLIPRA_ADMOB_APP_ID \
+              CLIPRA_AD_UNIT_INTERSTITIAL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is not set in the release environment"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+
+      # The upload action takes one file per language, named whatsnew-<language>.
+      - name: Collect the release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/whatsnew"
+          missing=0
+          for folder in app/src/main/play/listings/*/; do
+            language=$(basename "$folder")
+            notes="app/src/main/play/release-notes/$language/$VERSION.txt"
+            if [ ! -s "$notes" ]; then
+              echo "::error::$notes is missing: write the $language notes of $VERSION first"
+              missing=1
+              continue
+            fi
+            printf '%s' "$(cat "$notes")" > "$RUNNER_TEMP/whatsnew/whatsnew-$language"
+          done
+          exit "$missing"
 
       - name: Validate the Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -41,16 +120,10 @@ jobs:
       - name: Install the NDK
         run: echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
 
-      # v1.2.3 becomes versionName 1.2.3 and versionCode 10203 (app/build.gradle.kts).
-      - name: Read the version from the tag
-        id: version
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          if ! [[ "$version" =~ ^[0-9]{1,3}\.[0-9]{1,2}\.[0-9]{1,2}$ ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME is not v<major>.<minor>.<patch>"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # This job puts a build in front of users, so it doesn't take CI's word that the commit is
+      # green: CI may have failed on it, or still be running.
+      - name: Run the unit tests and Android lint
+        run: ./gradlew testDebugUnitTest :core:model:test lintDebug -Proborazzi.test.verify=true
 
       - name: Write the upload key
         env:
@@ -74,7 +147,8 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.jks"
 
-      - name: Upload the bundle and the mapping
+      # Kept before the upload, so the bundle is there even when Play refuses it.
+      - name: Keep the bundle and the mapping
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: clipra-${{ steps.version.outputs.version }}
@@ -83,3 +157,19 @@ jobs:
             app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
           retention-days: 90
+
+      - name: Upload to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: tech.idct.clipra
+          releaseFiles: app/build/outputs/bundle/release/app-release.aab
+          tracks: ${{ env.TRACK }}
+          status: completed
+          releaseName: ${{ steps.version.outputs.version }}
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+
+      - name: Summarize
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: echo "Uploaded Clipra $VERSION to the $TRACK track." >> "$GITHUB_STEP_SUMMARY"

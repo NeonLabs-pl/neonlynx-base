@@ -3,6 +3,13 @@ package tech.idct.clipra.feature.settings
 import android.app.Activity
 import android.content.Context
 import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.core.os.LocaleListCompat
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.viewModelScope
@@ -57,6 +64,9 @@ import java.io.File
 class SettingsViewModelTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val compose = createComposeRule()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -121,6 +131,42 @@ class SettingsViewModelTest {
         model.readLanguage()
         model.awaitLanguage(AppLanguage.English)
         assertEquals(emptyList<String>(), languages.set)
+    }
+
+    /**
+     * Through the real destination (#337, #369): a tap on the segmented control hands the
+     * choice on through [SettingsNavigationActions]'s `onLanguage`, and a new composition (as
+     * the one after Android's per-app language page recreates the activity) reads a choice made
+     * elsewhere again, through the destination's own `LaunchedEffect`.
+     */
+    @Test
+    fun theDestinationAppliesAndRereadsTheLanguage() {
+        val languages = FakeLanguages(LocaleListCompat.getEmptyLocaleList())
+        val model = settings(languages)
+        val actions = SettingsNavigationActions(
+            onBack = {},
+            onPro = {},
+            onModels = {},
+            onLicenses = {},
+            onLicense = {},
+            onAbout = {},
+        )
+        var shown by mutableStateOf(true)
+        compose.setContent { if (shown) SettingsDestination(actions, model) }
+
+        compose.onNodeWithText("Polski").performClick()
+        assertEquals(listOf("pl"), languages.set)
+
+        // Leaving Settings and coming back, as a recreation by the system's per-app language
+        // page does: the destination must read the language again on its own, not only when
+        // told to.
+        languages.current = LocaleListCompat.forLanguageTags("en")
+        shown = false
+        compose.waitForIdle()
+        shown = true
+        compose.waitUntil(5_000) {
+            runCatching { compose.onNodeWithText("English").assertIsSelected() }.isSuccess
+        }
     }
 
     /** The view model as Settings gets it, its state collected as the screen collects it. */

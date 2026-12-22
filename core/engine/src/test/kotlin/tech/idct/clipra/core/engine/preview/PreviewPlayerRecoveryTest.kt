@@ -228,6 +228,68 @@ class PreviewPlayerRecoveryTest {
     }
 
     @Test
+    fun playAfterTheGiveUpBuildsOneNewPlayerAndFourOnceTheWindowHasPassed() {
+        preview.setProject(project, 2_000_000)
+        preview.play()
+        runUntil("the preview gave up") { ended == 1 }
+        settle()
+
+        // Play is the user's own retry, as an edit is: one new player, right away.
+        preview.play()
+        runUntil("the new player failed too") { ended == 2 }
+        settle()
+        assertEquals("Players built after Play", 5, built.size)
+        assertEquals(2_000L, failures[4].positionMs)
+        assertTrue("Not playing: ${failures[4]}", failures[4].playing)
+        assertFalse("Still playing after the second give-up", preview.isPlaying)
+
+        preview.pause()
+        nowMs += PreviewRetries.WINDOW_MS + 1
+        preview.play()
+        runUntil("the preview gave up a third time") { ended == 3 }
+        settle()
+        assertEquals("Players built after Play past the window", 9, built.size)
+        val last4 = failures.takeLast(4)
+        assertEquals(List(4) { 2_000L }, last4.map { it.positionMs })
+        assertTrue("Not all playing: $last4", last4.all { it.playing })
+    }
+
+    @Test
+    fun aScrubAfterTheGiveUpBuildsNothingAndPlayStartsWhereItWent() {
+        preview.setProject(project, 2_000_000)
+        preview.play()
+        runUntil("the preview gave up") { ended == 1 }
+        settle()
+
+        preview.pause()
+        preview.seekTo(3_000_000)
+        settle()
+        assertEquals("Players built after a scrub", 4, built.size)
+        assertEquals(3_000_000L, preview.positionUs)
+
+        preview.play()
+        runUntil("the new player failed too") { ended == 2 }
+        settle()
+        assertEquals("Players built after Play", 5, built.size)
+        assertEquals(3_000L, failures.last().positionMs)
+    }
+
+    @Test
+    fun playAfterTheReleaseBuildsNothing() {
+        preview.setProject(project, 2_000_000)
+        preview.play()
+        runUntil("the preview gave up") { ended == 1 }
+        settle()
+
+        preview.release()
+        releasedInTest = true
+        preview.play()
+        settle()
+
+        assertEquals("Players built", 4, built.size)
+    }
+
+    @Test
     fun aReleaseInsideTheFirstErrorBuildsNothingMore() {
         afterThePreviewHearsTheFirstError {
             preview.release()

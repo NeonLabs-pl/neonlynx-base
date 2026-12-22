@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -53,7 +54,11 @@ enum class HeaderNavigation { Back, Close }
  *
  * [subtitleOwnLine] puts the subtitle on its own line under the title and the actions, across the
  * whole header, for a subtitle that would be cut beside several actions on a 360 dp phone (#237).
- * There the subtitle line alone is the button.
+ * There the subtitle line alone is the button. Without [onSubtitle] the own line is not a button
+ * and does not keep the 48 dp touch target, only 8 dp under it (#391).
+ *
+ * [onTitle] makes the title a button, with a pencil after it and [onTitleLabel] for TalkBack
+ * (#421). It is for a header without a subtitle, or with [subtitleOwnLine].
  */
 @Composable
 fun ScreenHeader(
@@ -65,6 +70,8 @@ fun ScreenHeader(
     onSubtitle: (() -> Unit)? = null,
     onSubtitleLabel: String? = null,
     subtitleOwnLine: Boolean = false,
+    onTitle: (() -> Unit)? = null,
+    onTitleLabel: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     if (subtitleOwnLine && subtitle != null) {
@@ -78,6 +85,8 @@ fun ScreenHeader(
                 subtitle = null,
                 onSubtitle = null,
                 onSubtitleLabel = null,
+                onTitle = onTitle,
+                onTitleLabel = onTitleLabel,
                 actions = actions,
             )
             SubtitleLine(
@@ -107,6 +116,8 @@ fun ScreenHeader(
             subtitle = subtitle,
             onSubtitle = onSubtitle,
             onSubtitleLabel = onSubtitleLabel,
+            onTitle = onTitle,
+            onTitleLabel = onTitleLabel,
             actions = actions,
         )
     }
@@ -114,7 +125,9 @@ fun ScreenHeader(
 
 /**
  * The subtitle of [ScreenHeader] on its own line. Its button starts [start] from the header's edge
- * and its text 6 dp further, under the title's; a long one wraps rather than cut words.
+ * and its text 6 dp further, under the title's; a long one wraps rather than cut words. With
+ * [onSubtitle] it keeps the header's 48 dp touch target; without one it is a plain line with 8 dp
+ * of padding under it instead (#391).
  */
 @Composable
 private fun SubtitleLine(
@@ -128,7 +141,13 @@ private fun SubtitleLine(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = start, end = 8.dp)
-            .heightIn(min = ClipraDimens.TouchTarget)
+            .then(
+                if (onSubtitle != null) {
+                    Modifier.heightIn(min = ClipraDimens.TouchTarget)
+                } else {
+                    Modifier.padding(bottom = 8.dp)
+                },
+            )
             .then(
                 if (onSubtitle != null) {
                     Modifier
@@ -176,6 +195,8 @@ private fun HeaderRow(
     subtitle: String?,
     onSubtitle: (() -> Unit)?,
     onSubtitleLabel: String?,
+    onTitle: (() -> Unit)?,
+    onTitleLabel: String?,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val colors = ClipraTheme.colors
@@ -206,6 +227,17 @@ private fun HeaderRow(
             }
         } else {
             Box(Modifier.width(8.dp))
+        }
+        if (onTitle != null && subtitle == null) {
+            HeaderTitleButton(
+                title = title,
+                style = titleStyle,
+                onClickLabel = onTitleLabel,
+                onClick = onTitle,
+                modifier = Modifier.weight(1f),
+            )
+            actions()
+            return@Row
         }
         Column(
             modifier = Modifier
@@ -259,6 +291,53 @@ private fun HeaderRow(
             }
         }
         actions()
+    }
+}
+
+/**
+ * A header's title as a button, with a pencil after it (#421): at least 48 dp high, and a long
+ * [title] is cut before the pencil is. TalkBack reads the title and says [onClickLabel]. [below]
+ * is a line under the title that belongs to the button, as in the tablet editor's header.
+ */
+@Composable
+fun HeaderTitleButton(
+    title: String,
+    style: TextStyle,
+    onClickLabel: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    below: @Composable () -> Unit = {},
+) {
+    val colors = ClipraTheme.colors
+    Column(
+        modifier = modifier
+            .heightIn(min = ClipraDimens.TouchTarget)
+            .clip(ClipraTheme.shapes.button)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .testTag("header-title"),
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = style,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            ClipraIcon(
+                icon = ClipraIcons.Edit,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                size = 16.dp,
+                modifier = Modifier.testTag("header-title-edit"),
+            )
+        }
+        below()
     }
 }
 
@@ -406,7 +485,8 @@ fun ToolStrip(
             horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             tools.forEach { tool ->
-                ToolButton(item = tool, onClick = { onTool(tool) })
+                // Labels keep 2 dp clear of their sides, so neighbours never touch (#388).
+                ToolButton(item = tool, onClick = { onTool(tool) }, labelInset = 2.dp)
             }
         }
     }
@@ -420,6 +500,7 @@ private fun ToolButton(
     iconTint: Color = ClipraTheme.colors.textPrimary,
     labelColor: Color = ClipraTheme.colors.textSecondaryAlt,
     clickable: Boolean = true,
+    labelInset: Dp = 0.dp,
 ) {
     val click = if (clickable) {
         Modifier
@@ -436,12 +517,15 @@ private fun ToolButton(
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         ClipraIcon(icon = item.icon, contentDescription = null, tint = iconTint)
-        Text(
+        // Longer labels (and longer translations) shrink to fit rather than being cut (#388).
+        val style = ClipraTheme.typography.toolLabel
+        BasicText(
             text = item.label,
-            style = ClipraTheme.typography.toolLabel,
-            color = labelColor,
+            style = style.copy(color = labelColor),
+            modifier = Modifier.padding(horizontal = labelInset),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            autoSize = ShrinkToFit(max = style.fontSize, min = 8.dp),
         )
     }
 }

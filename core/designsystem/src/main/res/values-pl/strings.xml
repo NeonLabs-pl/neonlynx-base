@@ -6,4 +6,8 @@
     <string name="designsystem_gallery_title">System projektu</string>
     <string name="designsystem_placeholder_note">To ekran zastępczy. Powstanie w dalszej części planu.</string>
     <string name="designsystem_preview_fps">%1$d kl./s</string>
+    <string name="designsystem_rename_title">Zmień nazwę projektu</string>
+    <string name="designsystem_rename_label">Nazwa</string>
+    <string name="designsystem_rename_confirm">Zmień nazwę</string>
+    <string name="designsystem_rename_cancel">Anuluj</string>
 </resources>

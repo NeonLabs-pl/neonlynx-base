@@ -136,29 +136,7 @@ fun ClipraNavHost(
         startDestination = if (onboarded) MainRoute else OnboardingRoute,
     ) {
         homeScreens(
-            HomeActions(
-                onNewProject = { navController.navigate(NewProjectRoute()) },
-                onOpenProject = { navController.navigate(EditorRoute(it)) },
-                // A new project, its media, then Auto captions (#231).
-                onAutoCaptions = { navController.navigate(NewProjectRoute(captions = true)) },
-                onTextCard = { navController.navigate(NewProjectRoute(textCard = true)) },
-                onMosaic = {
-                    navController.navigate(NewProjectRoute(layout = Layout.Grid2x2.name))
-                },
-                onModels = { navController.navigate(ModelsRoute) },
-                onSettings = { navController.navigate(SettingsRoute) },
-                onPro = { navController.navigate(ProRoute) },
-                onScreenIndex = if (BuildConfig.DEBUG) {
-                    { navController.navigate(BoardIndexRoute) }
-                } else {
-                    null
-                },
-                proOffer = { proState().let { ProOffer(owned = it.owned, price = it.price) } },
-                // An imported project's media is on another device until found here (#339).
-                onOpenImportedProject = {
-                    navController.navigate(EditorRoute(it, findMissing = true))
-                },
-            ),
+            homeActions(navController),
             NewProjectActions(
                 onBack = { navController.popBackStack() },
                 // Back from the editor returns to Home, not to New project.
@@ -310,6 +288,31 @@ fun ClipraNavHost(
         }
     }
 }
+
+/** Where Home's buttons lead (#339), through [navController]. */
+internal fun homeActions(navController: NavController): HomeActions = HomeActions(
+    onNewProject = { navController.navigate(NewProjectRoute()) },
+    onOpenProject = { navController.navigate(EditorRoute(it)) },
+    // A new project, its media, then Auto captions (#231).
+    onAutoCaptions = { navController.navigate(NewProjectRoute(captions = true)) },
+    onTextCard = { navController.navigate(NewProjectRoute(textCard = true)) },
+    onMosaic = {
+        navController.navigate(NewProjectRoute(layout = Layout.Grid2x2.name))
+    },
+    onModels = { navController.navigate(ModelsRoute) },
+    onSettings = { navController.navigate(SettingsRoute) },
+    onPro = { navController.navigate(ProRoute) },
+    onScreenIndex = if (BuildConfig.DEBUG) {
+        { navController.navigate(BoardIndexRoute) }
+    } else {
+        null
+    },
+    proOffer = { proState().let { ProOffer(owned = it.owned, price = it.price) } },
+    // An imported project's media is on another device until found here (#339).
+    onOpenImportedProject = {
+        navController.navigate(EditorRoute(it, findMissing = true))
+    },
+)
 
 /** Onboarding and the two ad slots are passed through: Back never returns to them. */
 private val passThroughBoards = setOf(
