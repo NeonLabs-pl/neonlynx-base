@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -21,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -34,6 +32,7 @@ import tech.idct.clipra.core.data.project.ProjectSummary
 import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.designsystem.adaptive.LocalWindowLayout
 import tech.idct.clipra.core.designsystem.adaptive.WindowLayout
+import tech.idct.clipra.core.designsystem.component.RenameProjectDialog
 import tech.idct.clipra.core.designsystem.placeholder.Board
 import tech.idct.clipra.core.model.Layout
 
@@ -222,7 +221,7 @@ internal fun HomeRoute(
     }
 
     renaming?.let { project ->
-        RenameDialog(
+        RenameProjectDialog(
             current = project.name,
             onRename = {
                 viewModel.rename(project.id, it)
@@ -254,32 +253,6 @@ internal fun HomeRoute(
             },
         )
     }
-}
-
-@Composable
-private fun RenameDialog(current: String, onRename: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.home_rename_title)) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.home_rename_label)) },
-                singleLine = true,
-                modifier = Modifier.testTag("rename-field"),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onRename(name) }, enabled = name.isNotBlank()) {
-                Text(stringResource(R.string.home_menu_rename))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.home_cancel)) }
-        },
-    )
 }
 
 @Composable

@@ -56,6 +56,7 @@ import tech.idct.clipra.core.model.edit.AddClip
 import tech.idct.clipra.core.model.edit.EditRejected
 import tech.idct.clipra.core.model.edit.LayerTarget
 import tech.idct.clipra.core.model.edit.RelinkMedia
+import tech.idct.clipra.core.model.edit.RenameProject
 import tech.idct.clipra.core.model.edit.SetLayerLocked
 import java.io.File
 import java.net.URI
@@ -488,6 +489,29 @@ class ProjectRepositoryTest {
         assertEquals("Porto trip", session.project.name)
         assertFalse(session.state.value.canUndo)
         assertFalse(session.state.value.canRedo)
+    }
+
+    /**
+     * A rename in the editor is an edit (#421): it is saved, and Undo takes it back. Home's Rename
+     * of the project while it is still open then leaves no step that does nothing.
+     */
+    @Test
+    fun aRenameInTheEditorIsAnUndoStepUntilHomeRenamesTheProject() = runTest {
+        val project = repository.create("Lisbon weekend", Format())
+        val open = OpenProjects(repository, backgroundScope)
+        val session = open.acquire(project.id)!!
+
+        session.edit(RenameProject("Porto trip"))
+        assertTrue(session.flush())
+        assertEquals("Porto trip", repository.load(project.id)!!.name)
+        assertEquals(listOf("Porto trip"), repository.observeRecent().first().map { it.name })
+        session.undo()
+        assertEquals("Lisbon weekend", session.project.name)
+        session.redo()
+
+        open.rename(project.id, "Faro")
+        assertEquals("Faro", session.project.name)
+        assertFalse(session.state.value.canUndo)
     }
 
     /**

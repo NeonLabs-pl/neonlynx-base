@@ -56,6 +56,9 @@ enum class HeaderNavigation { Back, Close }
  * whole header, for a subtitle that would be cut beside several actions on a 360 dp phone (#237).
  * There the subtitle line alone is the button. Without [onSubtitle] the own line is not a button
  * and does not keep the 48 dp touch target, only 8 dp under it (#391).
+ *
+ * [onTitle] makes the title a button, with a pencil after it and [onTitleLabel] for TalkBack
+ * (#421). It is for a header without a subtitle, or with [subtitleOwnLine].
  */
 @Composable
 fun ScreenHeader(
@@ -67,6 +70,8 @@ fun ScreenHeader(
     onSubtitle: (() -> Unit)? = null,
     onSubtitleLabel: String? = null,
     subtitleOwnLine: Boolean = false,
+    onTitle: (() -> Unit)? = null,
+    onTitleLabel: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     if (subtitleOwnLine && subtitle != null) {
@@ -80,6 +85,8 @@ fun ScreenHeader(
                 subtitle = null,
                 onSubtitle = null,
                 onSubtitleLabel = null,
+                onTitle = onTitle,
+                onTitleLabel = onTitleLabel,
                 actions = actions,
             )
             SubtitleLine(
@@ -109,6 +116,8 @@ fun ScreenHeader(
             subtitle = subtitle,
             onSubtitle = onSubtitle,
             onSubtitleLabel = onSubtitleLabel,
+            onTitle = onTitle,
+            onTitleLabel = onTitleLabel,
             actions = actions,
         )
     }
@@ -186,6 +195,8 @@ private fun HeaderRow(
     subtitle: String?,
     onSubtitle: (() -> Unit)?,
     onSubtitleLabel: String?,
+    onTitle: (() -> Unit)?,
+    onTitleLabel: String?,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val colors = ClipraTheme.colors
@@ -216,6 +227,17 @@ private fun HeaderRow(
             }
         } else {
             Box(Modifier.width(8.dp))
+        }
+        if (onTitle != null && subtitle == null) {
+            HeaderTitleButton(
+                title = title,
+                style = titleStyle,
+                onClickLabel = onTitleLabel,
+                onClick = onTitle,
+                modifier = Modifier.weight(1f),
+            )
+            actions()
+            return@Row
         }
         Column(
             modifier = Modifier
@@ -269,6 +291,53 @@ private fun HeaderRow(
             }
         }
         actions()
+    }
+}
+
+/**
+ * A header's title as a button, with a pencil after it (#421): at least 48 dp high, and a long
+ * [title] is cut before the pencil is. TalkBack reads the title and says [onClickLabel]. [below]
+ * is a line under the title that belongs to the button, as in the tablet editor's header.
+ */
+@Composable
+fun HeaderTitleButton(
+    title: String,
+    style: TextStyle,
+    onClickLabel: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    below: @Composable () -> Unit = {},
+) {
+    val colors = ClipraTheme.colors
+    Column(
+        modifier = modifier
+            .heightIn(min = ClipraDimens.TouchTarget)
+            .clip(ClipraTheme.shapes.button)
+            .clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+            .testTag("header-title"),
+        verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = style,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            ClipraIcon(
+                icon = ClipraIcons.Edit,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                size = 16.dp,
+                modifier = Modifier.testTag("header-title-edit"),
+            )
+        }
+        below()
     }
 }
 

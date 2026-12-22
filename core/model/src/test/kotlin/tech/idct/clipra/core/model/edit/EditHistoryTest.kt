@@ -10,7 +10,8 @@ import tech.idct.clipra.core.model.Project
 
 /**
  * A change from outside the editor, as Home's Rename of an open project (#407): it reaches the
- * current project and every project kept for undo and redo, and adds or drops no step.
+ * current project and every project kept for undo and redo, and adds no step. It drops only the
+ * steps it leaves with nothing to undo or redo (#421).
  */
 class EditHistoryTest {
     private val start = Project(id = "p", name = "Lisbon weekend")
@@ -59,5 +60,31 @@ class EditHistoryTest {
         assertEquals("Porto trip", history.project.name)
         assertFalse(history.canUndo)
         assertFalse(history.canRedo)
+    }
+
+    /** Home's Rename after renames in the editor: Undo and Redo never stop at a step that does
+     * nothing, and every other edit is still there. */
+    @Test
+    fun stepsThatOnlyRenamedGoWithAChangeOfTheName() {
+        val history = EditHistory(start)
+        history.apply(RenameProject("Lisbon"))
+        history.apply(addLayer("L2"))
+        history.apply(RenameProject("Lisbon, day one"))
+        history.apply(RenameProject("Lisbon, day two"))
+        history.apply(addLayer("L3"))
+        history.apply(RenameProject("Lisbon, day three"))
+        // Two steps to redo: L3, and the last rename.
+        history.undo()
+        history.undo()
+
+        history.changeAll { it.copy(name = "Porto trip") }
+
+        assertEquals(listOf("L1", "L2"), history.project.layerIds())
+        assertEquals(listOf("L1", "L2", "L3"), history.redo().layerIds())
+        assertFalse(history.canRedo)
+        assertEquals(listOf("L1", "L2"), history.undo().layerIds())
+        assertEquals(listOf("L1"), history.undo().layerIds())
+        assertFalse(history.canUndo)
+        assertEquals("Porto trip", history.project.name)
     }
 }

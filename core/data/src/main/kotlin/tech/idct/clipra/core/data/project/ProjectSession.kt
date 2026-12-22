@@ -71,8 +71,8 @@ class ProjectSession(
 
     /**
      * Applies [change] to the project and to every state of its undo history, with no undo step
-     * ([EditHistory.changeAll]), and autosaves the result. Only for fields no edit changes, such
-     * as the name Home's Rename sets ([OpenProjects.rename], #407).
+     * ([EditHistory.changeAll]), and autosaves the result. For changes from outside the editor,
+     * such as the name Home's Rename sets ([OpenProjects.rename], #407).
      */
     fun changeAll(change: (Project) -> Project) = synchronized(history) {
         history.changeAll(change)
