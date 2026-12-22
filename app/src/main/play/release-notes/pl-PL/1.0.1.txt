@@ -1,0 +1,8 @@
+Nowości w wersji 1.0.1:
+• Udostępniaj filmy, zdjęcia i dźwięki z innych aplikacji do Clipry, by zacząć projekt
+• Zapisz plik projektu i Importuj projekt, by przenieść go na inne urządzenie
+• Kopiuj, Wytnij i Wklej klipy w miejscu odtwarzania
+• Poprzednia klatka i Następna klatka
+• Wybór języka aplikacji w Ustawieniach
+• Własna przepływność eksportu i długość animacji wejścia i wyjścia
+• Poprawki: tło Rozmycie, Śledź twarz, import .srt z polskimi znakami, zamykanie projektu i wiele innych

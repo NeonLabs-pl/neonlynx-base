@@ -137,6 +137,14 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
+// StoreListingTest and StoreGraphicsTest read the store texts and graphics (#78). Without this,
+// Gradle reuses their last result when only those files change, and never checks new notes.
+tasks.withType<Test>().configureEach {
+    inputs.dir("src/main/play")
+        .withPropertyName("playStoreFiles")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // A release ships only signed with the upload key and with Clipra's Play key and AdMob ids. The
 // checks are here, not in :monetization, since the benchmark build (#77) compiles the other
 // modules' release variants.

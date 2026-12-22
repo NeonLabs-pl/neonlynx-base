@@ -26,7 +26,7 @@ An Android video editor for phones and tablets. No account, no upload, no waterm
 
 ## Status
 
-Version 0.1.0 is the first release ([Clipra 0.1.0](https://github.com/ideaconnect/clipra/releases/tag/v0.1.0)). Clipra isn't on Google Play yet and the release has no installable files, so for now the app is built from source (see [Build](#build)). The Play release is tracked in [#78](https://github.com/ideaconnect/clipra/issues/78) and [#66](https://github.com/ideaconnect/clipra/issues/66), and the rest of the work is in the [open issues](https://github.com/ideaconnect/clipra/issues), tracked in GitHub Project 6 (ClipraPlan). [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md) is the original plan the issues were made from.
+Clipra is on [Google Play](https://play.google.com/store/apps/details?id=tech.idct.clipra). The open work is in the [open issues](https://github.com/ideaconnect/clipra/issues), tracked in GitHub Project 6 (ClipraPlan). [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md) is the original plan the issues were made from.
 
 ## Build
 
@@ -41,6 +41,8 @@ Recommended protection for `main` (Settings, Rules, Rulesets, applied to the def
 - Require a pull request before merging. Keep the required approvals at 0 while one person maintains the repo, since GitHub doesn't let you approve your own pull request.
 - Require the `Build and test` status check to pass, with the branch up to date with `main`.
 - Block force pushes and deletion.
+
+[Release](.github/workflows/release.yml) runs when a GitHub release is published: it tests and builds that version and uploads it to Google Play ([docs/release/publishing.md](docs/release/publishing.md)).
 
 ## Documentation
 

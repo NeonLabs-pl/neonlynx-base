@@ -6,7 +6,7 @@ Guidance for Claude (and any contributor) working in this repository.
 
 Clipra is an Android video editor for phones and tablets that competes with Filmora and CapCut. Promise: **no account, no upload, no watermark**. All AI runs on the device (Whisper captions, voice cleanup, cutout, face tracking, reframe). The app is free with **two fullscreen ads per export**; **Clipra Pro** is a one-time 10 PLN Google Play purchase that removes them. Nothing else is behind Pro.
 
-Status: the app is built and 0.1.0 was its first release. The open work is a set of issues in this repo, tracked in GitHub Project 6 "ClipraPlan" (https://github.com/orgs/ideaconnect/projects/6).
+Status: the app is built and is on Google Play. The open work is a set of issues in this repo, tracked in GitHub Project 6 "ClipraPlan" (https://github.com/orgs/ideaconnect/projects/6).
 
 ## Repository map
 
@@ -27,7 +27,7 @@ Status: the app is built and 0.1.0 was its first release. The open work is a set
 | `core/designsystem/` | The theme (`ClipraTheme.colors`, `.typography`, `.shapes`), components, the icon set (`ClipraIcons`) and the debug gallery |
 | `gradle/libs.versions.toml` | The version of every library and Gradle plugin |
 | `.github/workflows/ci.yml` | CI: Kotlin style, debug build, unit tests and lint on every pull request and on `main` |
-| `.github/workflows/release.yml` | The signed release bundle, built when a `v1.2.3` tag is pushed (`docs/release/publishing.md`) |
+| `.github/workflows/release.yml` | Publishing a GitHub release `v1.2.3` tests it, builds the signed bundle and uploads it to Google Play (`docs/release/publishing.md`) |
 | `app/src/main/play/` | The Play store listing, release notes and graphics (EN, PL) |
 
 ## How to use the design
