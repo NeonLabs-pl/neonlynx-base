@@ -1,0 +1,7 @@
+Nowości w wersji 1.1.0:
+• Zmień nazwę projektu w edytorze: dotknij jej u góry ekranu
+• Po przycięciu napisu jego słowa nadal pasują do mowy
+• Eksport pamięta ustawienia wybrane dla projektu
+• Automatyczne napisy mówią, gdy zablokowana warstwa nie pozwala zastąpić napisów
+• Nazwa zmieniona na ekranie głównym zostaje, także podczas tworzenia napisów
+• Poprawki dla projektów otwieranych po anulowaniu automatycznych napisów

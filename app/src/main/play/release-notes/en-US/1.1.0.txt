@@ -1,0 +1,7 @@
+What's new in 1.1.0:
+• Rename a project in the editor: tap its name at the top
+• Trimming a caption keeps its words in time with the speech
+• Export remembers the settings you chose for a project
+• Auto captions says so when a locked layer keeps it from replacing captions
+• A new name given on Home stays, also while captions are being made
+• Fixes for projects opened again after Auto captions was cancelled
