@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.designsystem.component.ClipraIcon
+import tech.idct.clipra.core.designsystem.component.HeaderTitleButton
 import tech.idct.clipra.core.designsystem.component.IconAction
 import tech.idct.clipra.core.designsystem.component.NavItem
 import tech.idct.clipra.core.designsystem.component.PrimaryButton
@@ -357,7 +358,11 @@ fun TabletEditorScreen(
     }
 }
 
-/** Close, the project and its format, undo and redo, the format chip and Export. */
+/**
+ * Close, the project and its format, undo and redo, the format chip and Export. The name and the
+ * format under it are one button that renames the project (#421): the name alone is too low for a
+ * touch target.
+ */
 @Composable
 private fun Header(project: Project, state: EditorUiState, callbacks: EditorCallbacks) {
     val colors = ClipraTheme.colors
@@ -388,17 +393,13 @@ private fun Header(project: Project, state: EditorUiState, callbacks: EditorCall
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
+            HeaderTitleButton(
+                title = project.name,
+                style = type.headerTitle,
+                onClickLabel = stringResource(R.string.editor_rename),
+                onClick = callbacks.onRename,
                 modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text(
-                    text = project.name,
-                    style = type.headerTitle,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 val whole = formatLine(project.format, state.makingProxies, short = false)
                 BoxWithConstraints {
                     val measurer = rememberTextMeasurer()

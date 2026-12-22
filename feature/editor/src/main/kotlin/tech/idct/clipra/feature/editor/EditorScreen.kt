@@ -126,6 +126,8 @@ class EditorCallbacks(
     val onCopy: () -> Unit = {},
     val onCut: () -> Unit = {},
     val onPaste: () -> Unit = {},
+    /** Opens Rename project (#421), from the project's name in the header. */
+    val onRename: () -> Unit = {},
 )
 
 /**
@@ -174,6 +176,8 @@ fun EditorScreen(
                 subtitleOwnLine = true,
                 navigation = HeaderNavigation.Close,
                 onNavigate = callbacks.onClose,
+                onTitle = callbacks.onRename,
+                onTitleLabel = stringResource(R.string.editor_rename),
                 modifier = Modifier.testTag("header"),
                 actions = {
                     PrimaryButton(

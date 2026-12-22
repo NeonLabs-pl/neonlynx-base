@@ -18,12 +18,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -521,6 +524,47 @@ class EditorScreenTest {
         assertEquals(listOf("alfama", "tram"), tapped)
         // Clips whose media is in place have no such label.
         compose.onNodeWithTag("missing-label:sunset", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /**
+     * The project's name in the header is a button (#421) with a pencil after it, which stays
+     * whole and beside Export after a name too long for the header. TalkBack says what it does.
+     */
+    @Test
+    fun theProjectsNameAsksToRenameIt() {
+        Locale.setDefault(Locale.US)
+        var asked = 0
+        val long = "Lisbon weekend with Ana, Tomek and the tram that never came"
+        compose.setContent {
+            ClipraTheme {
+                EditorScreen(
+                    state = EditorUiState(project = project.copy(name = long), loaded = true),
+                    playing = false,
+                    callbacks = EditorCallbacks(
+                        onClose = {}, onExport = {}, onTool = {}, onPlayPause = {}, onUndo = {},
+                        onRedo = {}, onPickVisual = {}, onPickAudio = {}, onPickReplacement = {},
+                        onSplit = {}, onDuplicate = {}, onDelete = {}, onFreeze = {},
+                        onExtract = {}, onLayers = {}, onCrop = {}, onDismissMessage = {},
+                        timeline = TimelineActions({}, {}, {}, { _, _, _ -> }, { _, _, _ -> }, {}),
+                        onRename = { asked++ },
+                    ),
+                    preview = {},
+                )
+            }
+        }
+        val name = compose.onNodeWithTag("header-title")
+        name.assertHeightIsAtLeast(48.dp).assertTextContains(long)
+        assertEquals(
+            "Rename project",
+            name.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+        val pencil = compose.onNodeWithTag("header-title-edit", useUnmergedTree = true)
+        pencil.assertIsDisplayed().assertWidthIsEqualTo(16.dp)
+        val export = compose.onNodeWithTag("export").getUnclippedBoundsInRoot()
+        assertTrue(pencil.getUnclippedBoundsInRoot().right <= export.left)
+
+        name.performClick()
+        assertEquals(1, asked)
     }
 
     @Test

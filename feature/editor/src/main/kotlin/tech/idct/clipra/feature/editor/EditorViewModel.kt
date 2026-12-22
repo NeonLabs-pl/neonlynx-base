@@ -91,6 +91,7 @@ import tech.idct.clipra.core.model.edit.MoveLayer
 import tech.idct.clipra.core.model.edit.PasteClips
 import tech.idct.clipra.core.model.edit.PasteColor
 import tech.idct.clipra.core.model.edit.RelinkMedia
+import tech.idct.clipra.core.model.edit.RenameProject
 import tech.idct.clipra.core.model.edit.ReplaceMedia
 import tech.idct.clipra.core.model.edit.SetAnimation
 import tech.idct.clipra.core.model.edit.SetAudio
@@ -439,6 +440,15 @@ class EditorViewModel @Inject constructor(
     fun undo() = session?.undo()
 
     fun redo() = session?.redo()
+
+    /**
+     * Renames the project (#421), as an edit: Undo takes it back and autosave writes it. An empty
+     * name changes nothing.
+     */
+    fun rename(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty()) edit(RenameProject(trimmed))
+    }
 
     // Clip tools, on the selected clip.
 
