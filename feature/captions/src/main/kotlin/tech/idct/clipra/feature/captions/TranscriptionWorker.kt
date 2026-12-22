@@ -34,6 +34,7 @@ import tech.idct.clipra.core.model.edit.AllOf
 import tech.idct.clipra.core.model.edit.CreateCaptions
 import tech.idct.clipra.core.model.edit.SetTranscripts
 import tech.idct.clipra.core.models.ModelCatalog
+import tech.idct.clipra.core.models.openApp
 
 /** What Auto captions should transcribe, and how (#44). */
 data class TranscriptionRequest(
@@ -112,7 +113,7 @@ class TranscriptionWorker @AssistedInject constructor(
 
     private fun notify(percent: Int) {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        runCatching { manager.notify(NOTIFICATION_ID, notification(percent)) }
+        runCatching { manager.notify(NOTIFICATION_ID, notification(applicationContext, percent)) }
     }
 
     private fun foregroundInfo(percent: Int): ForegroundInfo {
@@ -121,25 +122,7 @@ class TranscriptionWorker @AssistedInject constructor(
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         }
-        return ForegroundInfo(NOTIFICATION_ID, notification(percent), type)
-    }
-
-    private fun notification(percent: Int): Notification {
-        val context = applicationContext
-        val channel = NotificationChannel(
-            CHANNEL,
-            context.getString(R.string.captions_notification_channel),
-            NotificationManager.IMPORTANCE_LOW,
-        )
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        return NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(ClipraIcons.Captions)
-            .setContentTitle(context.getString(R.string.captions_notification_title))
-            .setProgress(100, percent, percent == 0)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .build()
+        return ForegroundInfo(NOTIFICATION_ID, notification(applicationContext, percent), type)
     }
 
     companion object {
@@ -158,6 +141,25 @@ class TranscriptionWorker @AssistedInject constructor(
         private const val PROGRESS_MS = 300L
 
         private fun name(projectId: String) = "transcribe-$projectId"
+
+        internal fun notification(context: Context, percent: Int): Notification {
+            val channel = NotificationChannel(
+                CHANNEL,
+                context.getString(R.string.captions_notification_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            context.getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(ClipraIcons.Captions)
+                .setContentTitle(context.getString(R.string.captions_notification_title))
+                .setProgress(100, percent, percent == 0)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setContentIntent(openApp(context))
+                .build()
+        }
 
         /**
          * Stores [transcripts] and the captions made from [clipIds] (#414): a refused edit (a
