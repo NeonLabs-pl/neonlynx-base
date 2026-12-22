@@ -1,0 +1,8 @@
+What's new in 1.0.1:
+• Share videos, photos and sounds from other apps to Clipra to start a project
+• Save project file and Import project, to move a project to another device
+• Copy, Cut and Paste clips at the playhead
+• Previous frame and Next frame
+• Choose the app's language in Settings
+• Custom export bitrate and the length of In and Out animations
+• Fixes for the Blur background, Follow face, Import .srt with Polish letters, closing a project and many more
