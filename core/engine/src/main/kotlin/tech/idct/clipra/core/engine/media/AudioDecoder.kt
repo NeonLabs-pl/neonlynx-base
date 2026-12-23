@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.selectTimed
 import tech.idct.clipra.core.engine.render.soundTrack
@@ -20,7 +21,8 @@ object AudioDecoder {
     /**
      * Calls [onSamples] with interleaved samples (only the first `count` are valid, the first of
      * them at `timeUs`) from [startUs] to [endUs] of [source]; returns the format, or null when
-     * the file has no sound.
+     * the file has no sound. Nothing comes from before the sound's edit, where the file has
+     * silence, even if it has samples with times there.
      */
     fun decode(
         context: Context,
@@ -37,11 +39,15 @@ object AudioDecoder {
             val trackFormat = extractor.getTrackFormat(track)
             // Android puts what the edit lists cut off here (#441), and the decoder would take that
             // much from whatever it is fed first and last, also after a seek. The times decide what
-            // is heard already: what lies before the cut of a sound that starts with its media is
-            // below 0, and what lies after the end is past [endUs]. The last waveform slice passes
-            // none, but ignores what is past the media's length.
+            // is heard already: what lies before the cut is below 0 for a sound that starts with
+            // its media and before [fromUs] for a late one, and what lies after the end is past
+            // [endUs]. The last waveform slice passes none, but ignores what is past the media's
+            // length.
             trackFormat.setInteger(MediaFormat.KEY_ENCODER_DELAY, 0)
             trackFormat.setInteger(MediaFormat.KEY_ENCODER_PADDING, 0)
+            // What was cut off a late sound has times too, in the silence ahead of it (#448). Two
+            // roundings of one time to microseconds can differ by one.
+            val fromUs = maxOf(startUs, (EditLists.of(context, source)?.soundFromUs ?: 0) - 1)
             if (startUs > 0) {
                 extractor.seekTo(offset.toExtractor(startUs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
@@ -92,7 +98,7 @@ object AudioDecoder {
                             )
                         } else if (index >= 0) {
                             val timeUs = offset.toFile(info.presentationTimeUs)
-                            if (info.size > 0 && timeUs in startUs..endUs) {
+                            if (info.size > 0 && timeUs in fromUs..endUs) {
                                 val output = codec.getOutputBuffer(index)!!
                                 output.position(info.offset)
                                 output.limit(info.offset + info.size)
