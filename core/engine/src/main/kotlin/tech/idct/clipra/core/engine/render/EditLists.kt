@@ -27,6 +27,8 @@ internal class EditLists private constructor(
     val soundUs: Long?,
     /** How long the sound's empty edit is, after which Media3 starts it; 0 when it has none. */
     val soundFromUs: Long,
+    /** The same for the picture: the file has none before. */
+    val pictureFromUs: Long,
     /** How long the longest video or sound track plays; 0 when the file doesn't say. */
     val lengthUs: Long,
 ) {
@@ -103,11 +105,13 @@ internal class EditLists private constructor(
             val tracks = movie.inside().filter { it.type == "trak" }.mapNotNull(::readTrack)
                 .filter { it.kind == "vide" || it.kind == "soun" }.toList()
             if (movieScale == 0L || tracks.all { it.edits.isEmpty() }) return null
+            val picture = tracks.firstOrNull { it.kind == "vide" }
             val sound = tracks.firstOrNull { it.kind == "soun" }
             return EditLists(
-                pictureUs = tracks.firstOrNull { it.kind == "vide" }?.startUs(movieScale),
+                pictureUs = picture?.startUs(movieScale),
                 soundUs = sound?.startUs(movieScale),
                 soundFromUs = sound?.emptyUs(movieScale) ?: 0,
+                pictureFromUs = picture?.emptyUs(movieScale) ?: 0,
                 lengthUs = tracks.maxOf { it.lengthUs(movieScale) },
             )
         }

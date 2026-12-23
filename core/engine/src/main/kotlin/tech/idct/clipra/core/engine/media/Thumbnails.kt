@@ -10,6 +10,7 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.TrackOffset
 import tech.idct.clipra.core.engine.render.VideoStills
@@ -213,18 +214,22 @@ object Thumbnails {
     ): Bitmap? {
         val source = uri.toString()
         // None while the file can't be read: an HDR video taken for SDR would keep a flat picture.
-        val (hdr, offset) = try {
+        val (hdr, offset, fromUs) = try {
+            // In here: it throws when the file can't be opened.
+            val fromUs = EditLists.of(context, source)?.pictureFromUs ?: 0
             MediaSources.read(context, source) {
                 videoTrack()?.let {
-                    getTrackFormat(it).hdrSignal() to
-                        selectTimed(context, source, it)
+                    val hdr = getTrackFormat(it).hdrSignal()
+                    Triple(hdr, selectTimed(context, source, it), fromUs)
                 }
             }
         } catch (_: Exception) {
             null
         } ?: return null
         if (hdr == null) {
-            return retrieved(context, uri, timeUs, offset, width, height, exact)
+            // Asked for an earlier time, it gives what was cut off a late picture (#450).
+            val shownUs = maxOf(timeUs, fromUs)
+            return retrieved(context, uri, shownUs, offset, width, height, exact)
         }
         return hdrStills.withLock {
             try {

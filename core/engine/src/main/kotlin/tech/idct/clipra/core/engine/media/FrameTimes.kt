@@ -12,7 +12,8 @@ import tech.idct.clipra.core.engine.render.videoTrack
  * the steadying and the masks a little off the frames they belong to.
  *
  * A video cut without encoding starts at a key frame before the cut, and the frames up to the cut
- * have times below 0. They are listed too, since the retriever's index counts them.
+ * have times below 0, or below where a late picture starts. They are listed too, since the
+ * retriever's index counts them.
  */
 internal class FrameTimes(private val times: LongArray) {
     /** Frame [index]'s time, or [fallback] when the container lists fewer frames. */
@@ -33,13 +34,14 @@ internal class FrameTimes(private val times: LongArray) {
     }
 
     /**
-     * When the pictures the video shows start, from 0 on: every frame's time, and 0 itself for
-     * the frame before it that still shows there, where the video was cut between two frames.
+     * When the pictures the video shows start, from [fromUs] on, where its picture starts: every
+     * frame's time, and [fromUs] itself for the frame before it that still shows there, where the
+     * video was cut between two frames.
      */
-    fun shown(): List<Long> {
-        val shown = times.filter { it >= 0 }.distinct()
-        val cut = times.isNotEmpty() && times.first() < 0
-        return if (cut && shown.firstOrNull() != 0L) listOf(0L) + shown else shown
+    fun shown(fromUs: Long = 0): List<Long> {
+        val shown = times.filter { it >= fromUs }.distinct()
+        val cut = times.isNotEmpty() && times.first() < fromUs
+        return if (cut && shown.firstOrNull() != fromUs) listOf(fromUs) + shown else shown
     }
 
     companion object {

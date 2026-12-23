@@ -20,6 +20,7 @@ import kotlin.math.sqrt
  * they run out; then it decodes the stretch before them the same way. A group of pictures that
  * fits in the slots is decoded once; a longer one in a few passes. The frame shown for a time is
  * the one [VideoFrameSource.frameAt] shows: the last at or before it, with the tolerance given.
+ * Ahead of a late picture's start, where that one shows nothing, the first frame holds.
  *
  * Frames are kept upright, as the compositor copies them: at most [maxSide] on their long side,
  * and smaller where [budgetBytes] would otherwise hold fewer than [MIN_SLOTS] of them, though not
@@ -81,11 +82,12 @@ internal class ReversedFrameSource(
     }
 
     /**
-     * Shows the last frame at or before [sourceTimeUs] (with [toleranceUs]); false while the
-     * file has no frame at all.
+     * Shows the last frame at or before [sourceTimeUs] (with [toleranceUs]), or the first that
+     * shows when the time is ahead of it; false while the file has no frame at all.
      */
     fun frameAt(sourceTimeUs: Long, toleranceUs: Long): Boolean {
-        val target = sourceTimeUs + toleranceUs
+        // Never a frame that was cut off a late picture (#450).
+        val target = maxOf(sourceTimeUs + toleranceUs, video.fromUs)
         if (!covers(target)) fill(target)
         shown = kept.lastOrNull { it.timeUs <= target } ?: kept.firstOrNull()
         return shown != null

@@ -28,9 +28,9 @@ import java.io.File
 /**
  * What an older Clipra made on Android 10 of media whose edit list its extractor ignores (#437),
  * and on any version of media whose edit lists cut off their sound (#441) or the start of their
- * picture: all of it was made or is kept by times the file doesn't mean, so it goes once, when a
- * project opens or the media is imported again, and is made again as after a cleared cache. And how
- * long such media are at import.
+ * picture, of a late one too, which then showed ahead of it (#450): all of it was made or is kept
+ * by times the file doesn't mean, so it goes once, when a project opens or the media is imported
+ * again, and is made again as after a cleared cache. And how long such media are at import.
  *
  * The files are the instrumented tests' clips, of which the JVM's extractor knows only the tracks
  * named here and says that each starts at 0, as Android 10's does. The sound has the encoder's
@@ -77,8 +77,34 @@ class OldTimesTest {
 
     /** Its picture was right, and what was made of its sound wasn't. */
     @Test
+    @Config(sdk = [29, 30])
     fun everythingMadeOfAVideoWithALateSoundGoes() {
         assertAllGoes(media("late-sound"))
+    }
+
+    /** What was cut off its late picture showed in the empty edit ahead of it (#450). */
+    @Test
+    @Config(sdk = [29, 30, 31, 34])
+    fun everythingMadeOfAVideoWithALateAndCutPictureGoes() {
+        assertAllGoes(media("late-cut-picture"))
+    }
+
+    /** Android 10's extractor starts a late picture at 0. */
+    @Test
+    fun everythingMadeOfAVideoWithALatePictureGoes() {
+        assertAllGoes(media("late-picture"))
+    }
+
+    /** From Android 11 on the extractor had its times right, and nothing was cut off. */
+    @Test
+    @Config(sdk = [30, 31, 34])
+    fun whatWasMadeOfAVideoWithALatePictureStays() {
+        val asset = asset(media("late-picture"))
+        val kept = files(asset)
+
+        restore(asset)
+
+        assertEquals(kept, kept.filter { it.exists() })
     }
 
     @Test

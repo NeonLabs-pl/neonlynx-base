@@ -55,6 +55,16 @@ class EditListsTest {
         assertEquals(0L, read(clip("cut"))!!.soundFromUs)
     }
 
+    /** Media3 and Android 11 show nothing before, whatever is cut off the picture (#450). */
+    @Test
+    fun aPictureShowsNothingForItsEmptyEdit() {
+        val late = clip("late-cut-picture")
+        assertSays(late, pictureUs = 200_000, soundUs = -21_333, lengthUs = 3_200_000)
+        assertEquals(700_000L, read(late)!!.pictureFromUs)
+        assertEquals(0L, read(clip("cut"))!!.pictureFromUs)
+        assertEquals(0L, read(clip("late-cut-sound"))!!.pictureFromUs)
+    }
+
     /** The empty edit counts in the movie's scale (600), everything else in the track's. */
     @Test
     fun aLatePictureStartsAfterItsEmptyEdit() {
