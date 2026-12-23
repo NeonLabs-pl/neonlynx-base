@@ -164,6 +164,7 @@ private fun ExportProgressRoute(
     }
     LifecycleResumeEffect(Unit) {
         viewModel.setVisible(true)
+        if (viewModel.shownElsewhere) actions.onBack()
         onPauseOrDispose { viewModel.setVisible(false) }
     }
     ReadableWidth {

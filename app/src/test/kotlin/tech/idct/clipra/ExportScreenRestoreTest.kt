@@ -13,10 +13,16 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.DEFAULT_ARGS_KEY
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +35,7 @@ import tech.idct.clipra.core.engine.export.ExportState
 import tech.idct.clipra.core.engine.export.SavedExtra
 import tech.idct.clipra.core.model.export.ExportExtra
 import tech.idct.clipra.core.model.export.ExportSettings
+import tech.idct.clipra.feature.export.ExportProgressViewModel
 import tech.idct.clipra.feature.export.ExportService
 
 /**
@@ -51,6 +58,12 @@ class ExportScreenRestoreTest {
     private lateinit var activity: ActivityController<MainActivity>
 
     private val exports: ExportManager get() = activity.get().exports
+
+    /** The editor's preview goes with its test: left alive, it can block the next one for good. */
+    @After
+    fun endActivity() {
+        activity.pause().stop().destroy()
+    }
 
     @Test
     fun anEndedExportIsNotStartedAgainAfterAndroidEndedClipra() {
@@ -232,6 +245,57 @@ class ExportScreenRestoreTest {
         settle()
         tap()
         waitForText("second.mp4")
+    }
+
+    @Test
+    fun exportingClosesWhenAnotherTaskHasShownItsVideo() {
+        openEditor()
+        put(running)
+        tap()
+        waitFor("screen:ExportProgress")
+
+        activity.pause().stop()
+        put(first)
+        put(ExportState.Idle)
+        activity.restart().start().resume()
+
+        waitFor("screen:Editor")
+        settle()
+        assertGone("screen:ExportProgress")
+        compose.onNodeWithTag("screen:Editor").assertExists()
+    }
+
+    @Test
+    fun exportingStaysWhileItsExportRunsInTheBackground() {
+        startAtHome()
+        put(running)
+        tap()
+        waitFor("screen:ExportProgress")
+
+        activity.pause().stop()
+        activity.restart().start().resume()
+
+        settle()
+        compose.onNodeWithTag("percent").assertTextEquals("50%")
+    }
+
+    /** A result nobody watched is not this export's: the new screen must not close for it. */
+    @Test
+    fun aNewExportingScreenDoesNotTakeTheLastResultForItsOwn() {
+        startAtHome()
+        put(first)
+
+        val store = ViewModelStore()
+        compose.runOnUiThread {
+            val extras = MutableCreationExtras(activity.get().defaultViewModelCreationExtras)
+            extras[DEFAULT_ARGS_KEY] = Bundle().apply { putString("projectId", "p") }
+            val screen = ViewModelProvider
+                .create(store, activity.get().defaultViewModelProviderFactory, extras)
+                .get(ExportProgressViewModel::class)
+
+            assertFalse(screen.shownElsewhere)
+            store.clear()
+        }
     }
 
     /** Starts Clipra, skips onboarding and stops on the projects. */
