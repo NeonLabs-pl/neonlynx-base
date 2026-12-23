@@ -64,29 +64,16 @@ class ModelDownloadWorker @AssistedInject constructor(
 
     private fun notify(model: AiModel, bytes: Long) {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        runCatching { manager.notify(notificationId(model), notification(model, bytes)) }
+        runCatching {
+            manager.notify(notificationId(model), notification(applicationContext, model, bytes))
+        }
     }
 
     private fun foregroundInfo(model: AiModel, bytes: Long) = ForegroundInfo(
         notificationId(model),
-        notification(model, bytes),
+        notification(applicationContext, model, bytes),
         ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
     )
-
-    private fun notification(model: AiModel, bytes: Long): android.app.Notification {
-        val context = applicationContext
-        createChannel(context)
-        val total = model.downloadBytes.coerceAtLeast(1)
-        val percent = (bytes * 100 / total).toInt()
-        return NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(ClipraIcons.Download)
-            .setContentTitle(context.getString(R.string.models_notification_title, model.title()))
-            .setProgress(100, percent, bytes == 0L)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .build()
-    }
 
     companion object {
         const val KEY_MODEL = "model"
@@ -103,6 +90,27 @@ class ModelDownloadWorker @AssistedInject constructor(
             NOTIFICATION_BASE + ModelCatalog.all.indexOf(model)
 
         private const val NOTIFICATION_BASE = 4000
+
+        internal fun notification(
+            context: Context,
+            model: AiModel,
+            bytes: Long,
+        ): android.app.Notification {
+            createChannel(context)
+            val total = model.downloadBytes.coerceAtLeast(1)
+            val percent = (bytes * 100 / total).toInt()
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(ClipraIcons.Download)
+                .setContentTitle(
+                    context.getString(R.string.models_notification_title, model.title()),
+                )
+                .setProgress(100, percent, bytes == 0L)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setContentIntent(openApp(context))
+                .build()
+        }
 
         private fun createChannel(context: Context) {
             val channel = NotificationChannel(
