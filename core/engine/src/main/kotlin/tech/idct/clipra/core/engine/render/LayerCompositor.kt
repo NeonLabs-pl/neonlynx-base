@@ -65,9 +65,15 @@ class LayerCompositor(
     private val gate: PauseGate? = null,
     private val live: LiveEdits? = null,
 ) : GlEffect {
-    /** Reports the time spent drawing each frame, for measurements. */
+    /** Reports the time spent drawing each frame, for measurements, and what it lacks. */
     fun interface Listener {
         fun onFrameDrawn(presentationTimeUs: Long, drawTimeNs: Long)
+
+        /**
+         * A video clip on screen drew nothing: its file has no picture yet at that time, or its
+         * decoder gave none.
+         */
+        fun onPictureMissing(clipId: String) = Unit
     }
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
@@ -1083,7 +1089,10 @@ private class LayerCompositorProgram(
                 VideoFrameSource(context, source.path, callbackHandler)
             }
         }
-        if (!video.frameAt(sourceTimeUs, frameToleranceUs)) return null
+        if (!video.frameAt(sourceTimeUs, frameToleranceUs)) {
+            listener?.onPictureMissing(clip.id)
+            return null
+        }
         // Full size, up to twice the frame's longest side, so zooming in keeps its detail.
         val longest = 2f * maxOf(timeline.width, timeline.height)
         val scale = minOf(1f, longest / maxOf(video.width, video.height))

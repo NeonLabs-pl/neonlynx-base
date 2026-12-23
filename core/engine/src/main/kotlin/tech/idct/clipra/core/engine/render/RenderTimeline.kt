@@ -1,6 +1,7 @@
 package tech.idct.clipra.core.engine.render
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import tech.idct.clipra.core.engine.media.CutoutMasks
 import tech.idct.clipra.core.model.Animation
 import tech.idct.clipra.core.model.Animations
@@ -16,6 +17,7 @@ import tech.idct.clipra.core.model.Keyframe
 import tech.idct.clipra.core.model.Keyframed
 import tech.idct.clipra.core.model.Keyframes
 import tech.idct.clipra.core.model.Mask
+import tech.idct.clipra.core.model.Size
 import tech.idct.clipra.core.model.Speed
 import tech.idct.clipra.core.model.SpeedCurve
 import tech.idct.clipra.core.model.Stabilized
@@ -43,6 +45,34 @@ data class RenderTimeline(
      */
     val blurredFill: Boolean = false,
 )
+
+/**
+ * The video [source] by itself, filling [size] from its start to [endUs]: for pictures of the
+ * file, such as its proxy and its stills. Half a frame at [frameRate] is how early the
+ * compositor may show a frame.
+ */
+internal fun videoTimeline(
+    source: String,
+    size: Size,
+    endUs: Long,
+    frameRate: Int,
+): RenderTimeline {
+    val clip = RenderClip(
+        id = "video",
+        startUs = 0,
+        durationUs = endUs,
+        source = RenderSource.Video(source, hasAudio = false),
+        sourceSpanUs = endUs,
+    )
+    return RenderTimeline(
+        width = size.width,
+        height = size.height,
+        frameRate = frameRate,
+        durationUs = endUs,
+        background = Color.BLACK,
+        layers = listOf(RenderLayer(clips = listOf(clip))),
+    )
+}
 
 /**
  * A hidden layer draws nothing; a muted layer adds nothing to the sound. [transitions] join

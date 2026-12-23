@@ -1,6 +1,7 @@
 package tech.idct.clipra.core.engine.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.net.Uri
@@ -28,6 +29,7 @@ import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaInspector
 import tech.idct.clipra.core.engine.media.ProjectMediaResolver
 import tech.idct.clipra.core.engine.media.ReversedVideos
+import tech.idct.clipra.core.engine.media.Thumbnails
 import tech.idct.clipra.core.model.AspectRatio
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
@@ -183,6 +185,36 @@ class HdrVideoTest {
                 assertToneMapped(what, plain, hdr, frame, place, ENCODED_SPOTS, ENCODED)
             }
             exported.file.delete()
+        }
+    }
+
+    /** The system's retriever gives the plain signal, or converts it its own way (#436). */
+    @Test
+    fun thumbnailsFilmstripsAndStillsAreToneMapped() = runBlocking {
+        val cache = MediaCache(File(dir, "cache"))
+        for (card in cards) {
+            val asset = MediaInspector.inspect(context, Uri.fromFile(card.clip))
+            val plain = plainFrame(card.clip)
+            val hdr = HdrSignal(card.transfer)
+            for (exact in listOf(false, true)) {
+                val still = Thumbnails.still(context, asset, cache, 500_000, WIDTH, exact)!!
+                assertToneMapped("${card.transfer}, a still, exact: $exact", plain, hdr, still)
+            }
+            // JPEG files: the ramp's steps are too narrow in the filmstrip's.
+            val thumbnail = Thumbnails.thumbnail(context, asset, cache)!!
+            val tile = Thumbnails.filmstripFrame(context, asset, cache, 0)!!
+            for ((file, spots) in listOf(thumbnail to ENCODED_SPOTS, tile to PATCHES.take(10))) {
+                val picture = BitmapFactory.decodeFile(file.path)
+                assertToneMapped(
+                    "${card.transfer}, ${file.parentFile!!.name}",
+                    plain,
+                    hdr,
+                    picture,
+                    Rect(0, 0, picture.width),
+                    spots,
+                    ENCODED,
+                )
+            }
         }
     }
 

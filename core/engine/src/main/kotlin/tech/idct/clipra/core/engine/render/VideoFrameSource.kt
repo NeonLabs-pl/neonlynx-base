@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.os.ConditionVariable
 import android.os.Handler
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.util.GlUtil
@@ -234,7 +235,13 @@ internal class VideoFrameSource(
         }
         decoder.join()
         // The decoder thread has ended, so its state can be read here.
-        if (started) codec.stop()
+        try {
+            if (started) codec.stop()
+        } catch (e: IllegalStateException) {
+            // A decoder can fail as it stops, on a busy device. Its frames were drawn already,
+            // and the rest is still to be released.
+            Log.w("VideoFrameSource", "The decoder failed as it stopped", e)
+        }
         codec.release()
         extractor.release()
         surface.release()

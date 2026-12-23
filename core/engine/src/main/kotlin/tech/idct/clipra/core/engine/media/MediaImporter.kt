@@ -15,6 +15,7 @@ import androidx.work.workDataOf
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,11 +81,13 @@ class MediaImporter @Inject constructor(
      * be read. Filmstrips and waveforms come back on their own once they are shown. Reads the
      * originals, so this runs off the main thread.
      */
-    fun restore(media: List<MediaAsset>) {
+    suspend fun restore(media: List<MediaAsset>) {
         // The thumbnails first, a frame each, so the proxies then have the decoders to themselves.
         for (asset in media) {
             try {
                 Thumbnails.thumbnail(context, asset, cache)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // As when storage is full: Home and the media bin show no picture for it until
                 // it can be made, the next time the project opens.
@@ -155,7 +158,7 @@ class MediaImporter @Inject constructor(
         }
     }
 
-    private fun prepare(asset: MediaAsset): MediaAsset {
+    private suspend fun prepare(asset: MediaAsset): MediaAsset {
         Thumbnails.thumbnail(context, asset, cache)
         proxies.request(asset)
         if (asset.hasAudio || asset.kind == MediaKind.Audio) {

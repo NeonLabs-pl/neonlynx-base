@@ -2,8 +2,6 @@ package tech.idct.clipra.feature.effects.cutout
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,7 +26,6 @@ import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.Cutout
 import tech.idct.clipra.core.model.CutoutMath
 import tech.idct.clipra.core.model.MediaAsset
-import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.edit.SetCutout
 import tech.idct.clipra.core.model.mediaTimeAt
@@ -177,33 +174,10 @@ class CutoutViewModel @Inject constructor(
     }
 
     /** The clip's picture at the playhead, from the proxy when there is one. */
-    private fun frame(asset: MediaAsset, clip: Clip): Bitmap? {
-        if (asset.kind == MediaKind.Photo) {
-            return Thumbnails.decodePhoto(context, Uri.parse(asset.uri), FRAME_SIDE)
-        }
+    private suspend fun frame(asset: MediaAsset, clip: Clip): Bitmap? {
         val at = playheadUs.coerceIn(clip.startUs, clip.endUs - 1) - clip.startUs
         val mediaUs = clip.mediaTimeAt(at) ?: 0
-        val proxy = mediaCache.proxy(asset.id)
-        val retriever = MediaMetadataRetriever()
-        return try {
-            if (proxy.exists()) {
-                retriever.setDataSource(proxy.path)
-            } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
-            }
-            val shown = asset.displaySize
-            val scale = FRAME_SIDE.toFloat() / maxOf(shown.width, shown.height, 1)
-            retriever.getScaledFrameAtTime(
-                mediaUs,
-                MediaMetadataRetriever.OPTION_CLOSEST,
-                maxOf(1, (shown.width * scale).toInt()),
-                maxOf(1, (shown.height * scale).toInt()),
-            )
-        } catch (_: Exception) {
-            null
-        } finally {
-            retriever.release()
-        }
+        return Thumbnails.still(context, asset, mediaCache, mediaUs, FRAME_SIDE, exact = true)
     }
 
     /** Takes the cutout away, leaving the whole picture. */
