@@ -1,6 +1,9 @@
 package tech.idct.clipra.core.engine.render
 
 import tech.idct.clipra.core.model.BlendMode
+import tech.idct.clipra.core.model.HdrSignal
+import tech.idct.clipra.core.model.HdrTransfer
+import tech.idct.clipra.core.model.ToneMapping
 import tech.idct.clipra.core.model.Transitions
 
 /** GLSL ES 1.0 programs of the layer compositor. */
@@ -50,6 +53,104 @@ internal object Shaders {
         void main() {
             vec4 c = texture2D(uTex, vTex);
             gl_FragColor = vec4(c.rgb, c.a * uOpacity);
+        }
+    """
+
+    /**
+     * A decoded frame of an HDR video (external texture) as SDR, with an opacity (ADR 0009), for
+     * a file whose signal is [hdr]: a line-by-line port of `ToneMapping`, with its constants.
+     *
+     * It is `highp`, floats and sampler alike (a sampler is `lowp` unless declared otherwise). In
+     * `mediump` single greys came out up to 34 levels off on a Galaxy S9, while emulators draw
+     * both alike, so no emulator test would show it.
+     */
+    fun toneMapped(hdr: HdrSignal): String {
+        val light = when (hdr.transfer) {
+            HdrTransfer.Hlg -> "hlgLight(signal)"
+            HdrTransfer.Pq -> "vec3(pqLight(signal.r), pqLight(signal.g), pqLight(signal.b))"
+        }
+        val rgb = if (hdr.bt2020) "toBt709(light)" else "light"
+        return TONE_MAPPING + """
+        vec3 toSdr(vec3 signal) {
+            vec3 light = $light;
+            vec3 rgb = $rgb;
+            float low = min(rgb.r, min(rgb.g, rgb.b));
+            if (low < 0.0) {
+                float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                rgb = luma > 0.0 ? luma + (rgb - luma) * (luma / (luma - low)) : vec3(0.0);
+            }
+            float peak = max(rgb.r, max(rgb.g, rgb.b));
+            if (peak > 0.0) rgb *= pqLight(eetf(pqSignal(peak))) / peak;
+            return pow(clamp(rgb / WHITE, 0.0, 1.0), vec3(1.0 / GAMMA));
+        }
+
+        void main() {
+            vec4 c = texture2D(uTex, vTex);
+            gl_FragColor = vec4(toSdr(c.rgb), c.a * uOpacity);
+        }
+        """
+    }
+
+    /** What [toneMapped]'s programs share. */
+    private val TONE_MAPPING = """
+        #extension GL_OES_EGL_image_external : require
+        precision highp float;
+        uniform highp samplerExternalOES uTex;
+        uniform float uOpacity;
+        varying vec2 vTex;
+
+        const float PEAK = ${ToneMapping.PEAK};
+        const float WHITE = ${ToneMapping.WHITE};
+        const float GAMMA = ${ToneMapping.GAMMA};
+        const float M1 = ${ToneMapping.PQ_M1};
+        const float M2 = ${ToneMapping.PQ_M2};
+        const float C1 = ${ToneMapping.PQ_C1};
+        const float C2 = ${ToneMapping.PQ_C2};
+        const float C3 = ${ToneMapping.PQ_C3};
+        const float HLG_A = ${ToneMapping.HLG_A};
+        const float HLG_B = ${ToneMapping.HLG_B};
+        const float HLG_C = ${ToneMapping.HLG_C};
+        const float HLG_GAMMA = ${ToneMapping.HLG_GAMMA};
+        const float SOURCE = ${ToneMapping.SOURCE};
+        const float MAX_LUM = ${ToneMapping.MAX_LUM};
+        const float KNEE = ${ToneMapping.KNEE};
+        const vec3 LUMA_2020 = vec3(${ToneMapping.LUMA_2020.joinToString()});
+        const vec3 RED_709 = vec3(${ToneMapping.TO_709.slice(0..2).joinToString()});
+        const vec3 GREEN_709 = vec3(${ToneMapping.TO_709.slice(3..5).joinToString()});
+        const vec3 BLUE_709 = vec3(${ToneMapping.TO_709.slice(6..8).joinToString()});
+
+        float pqLight(float e) {
+            float p = pow(clamp(e, 0.0, 1.0), 1.0 / M2);
+            return pow(max(p - C1, 0.0) / (C2 - C3 * p), 1.0 / M1);
+        }
+
+        float pqSignal(float light) {
+            float y = pow(max(light, 0.0), M1);
+            return pow((C1 + C2 * y) / (1.0 + C3 * y), M2);
+        }
+
+        float hlgScene(float e) {
+            return e <= 0.5 ? e * e / 3.0 : (exp((e - HLG_C) / HLG_A) + HLG_B) / 12.0;
+        }
+
+        vec3 hlgLight(vec3 signal) {
+            vec3 scene = vec3(hlgScene(signal.r), hlgScene(signal.g), hlgScene(signal.b));
+            return PEAK * pow(max(dot(LUMA_2020, scene), 1e-6), HLG_GAMMA - 1.0) * scene;
+        }
+
+        vec3 toBt709(vec3 c) {
+            return vec3(dot(RED_709, c), dot(GREEN_709, c), dot(BLUE_709, c));
+        }
+
+        float eetf(float e) {
+            float e1 = clamp(e / SOURCE, 0.0, 1.0);
+            if (e1 < KNEE) return e1 * SOURCE;
+            float t = (e1 - KNEE) / (1.0 - KNEE);
+            float t2 = t * t;
+            float t3 = t2 * t;
+            float bent = (2.0 * t3 - 3.0 * t2 + 1.0) * KNEE + (t3 - 2.0 * t2 + t) * (1.0 - KNEE)
+                + (-2.0 * t3 + 3.0 * t2) * MAX_LUM;
+            return bent * SOURCE;
         }
     """
 
