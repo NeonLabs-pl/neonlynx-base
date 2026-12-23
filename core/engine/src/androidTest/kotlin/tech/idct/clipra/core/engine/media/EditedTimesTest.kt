@@ -233,9 +233,14 @@ class EditedTimesTest {
     fun anExportHasPictureAndSoundTogether() = runBlocking {
         val apart = withBeep.associateWith { clip ->
             val export = export(clip)
-            val picture = frame45Us(export, clip.beepUs)
-            assertTrue("${clip.name}: at $picture us", abs(picture - clip.beepUs) <= FRAME_US / 2)
-            (beep(export.path)!! - picture).also { export.delete() }
+            val greys = greys(export)
+            val times = FrameTimes.of(context, export.path)
+            val wrong = greys.indices.filter {
+                abs(greys[it] - shown(clip.frameAt(times.at(it, -1))!!)) > 8
+            }
+            assertEquals("${clip.name}: $greys", emptyList<Int>(), wrong)
+            // So the picture the beep belongs to is where it should be.
+            (beep(export.path)!! - clip.beepUs).also { export.delete() }
         }
         for ((clip, gapUs) in apart) {
             val own = apart.getValue(untouched)
@@ -315,19 +320,6 @@ class EditedTimesTest {
             signal
         }
         return (shown * 255).roundToInt()
-    }
-
-    /**
-     * When [export] shows frame 45, the first of its grey after one of frame 44's. Frames 8 and 82
-     * look like it, 1.2 s away: the one nearest to [expectedUs].
-     */
-    private fun frame45Us(export: File, expectedUs: Long): Long {
-        val greys = greys(export)
-        val times = FrameTimes.of(context, export.path)
-        val found = (1 until greys.size).filter {
-            abs(greys[it - 1] - shown(44)) <= 8 && abs(greys[it] - shown(45)) <= 8
-        }.map { times.at(it, -1) }
-        return checkNotNull(found.minByOrNull { abs(it - expectedUs) }) { "None in $greys" }
     }
 
     /** The grey of each frame of [video]. */
