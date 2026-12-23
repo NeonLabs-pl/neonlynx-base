@@ -1,7 +1,6 @@
 package tech.idct.clipra.core.engine.render
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.net.Uri
@@ -56,11 +55,12 @@ import kotlin.math.abs
  * cards, 40 patches of colour and a grey ramp, as 8-bit H.264 with their HDR tags.
  * `scripts/goldens/hdr_cards.py` made `golden/hdr` and says how to make it again.
  *
- * An emulator turns every video into RGB with BT.601's matrix, whatever its tags say, so its
- * colours can't be held to a fixed picture. Where the clip itself is drawn, the signal is read
- * from the device instead: the same frame drawn with the plain program, put through
- * [ToneMapping], has to match in every colour. A video Clipra encoded goes through that matrix
- * once more, so there the greys and the ramp are held to the card's SDR picture.
+ * An emulator turns every video into RGB with BT.601's matrix, whatever its tags say, and rounds
+ * it to 8 bits, which HLG and PQ stretch several times over in the highlights. So nothing here is
+ * held to a fixed picture. The signal is read from the device instead: the card's frame drawn
+ * with the plain program and put through [ToneMapping] is what every path has to show, in every
+ * colour. A video Clipra encoded goes through the wrong matrix once more, so there only the greys
+ * and the ramp have to match.
  *
  * Emulators can't show the precision the program needs: they draw `mediump` as `highp`
  * (`HdrFormatTest` holds it).
@@ -74,8 +74,8 @@ class HdrVideoTest {
     private val callbackThread = HandlerThread("hdr-video").apply { start() }
     private val handler = Handler(callbackThread.looper)
 
-    /** One of the cards: its clip and its SDR picture, 160x96. */
-    private class Card(val transfer: HdrTransfer, val clip: File, val sdr: Bitmap)
+    /** One of the cards: its clip, BT.2020 with [transfer]. */
+    private class Card(val transfer: HdrTransfer, val clip: File)
 
     private lateinit var cards: List<Card>
 
@@ -85,12 +85,10 @@ class HdrVideoTest {
         dir.mkdirs()
         cards = listOf(HdrTransfer.Hlg to "hlg", HdrTransfer.Pq to "pq").map { (transfer, name) ->
             val clip = File(dir, "$name.mp4")
-            val assets = instrumentation.context.assets
-            assets.open("golden/hdr/$name.mp4").use { input ->
+            instrumentation.context.assets.open("golden/hdr/$name.mp4").use { input ->
                 clip.outputStream().use { input.copyTo(it) }
             }
-            val sdr = assets.open("golden/hdr/$name.png").use(BitmapFactory::decodeStream)
-            Card(transfer, clip, sdr)
+            Card(transfer, clip)
         }
     }
 
@@ -159,7 +157,9 @@ class HdrVideoTest {
             val copy = File(timeline.layers.single().clips.single().reversedVideoPath!!)
             withVideo(copy) { assertNull(it.hdr) }
             val shown = Offscreen.render(context, timeline, DURATION_US / 2)
-            assertGreys("${card.transfer}, the reversed copy", card, shown, Rect(0, 0, WIDTH))
+            val what = "${card.transfer}, the reversed copy"
+            val hdr = HdrSignal(card.transfer)
+            assertToneMapped(what, plainFrame(card.clip), hdr, shown, WHOLE, ENCODED_SPOTS, ENCODED)
         }
     }
 
@@ -174,11 +174,13 @@ class HdrVideoTest {
             val width = exported.height * CARD_WIDTH / CARD_HEIGHT
             val place = Rect((exported.width - width) / 2, 0, width)
             withVideo(exported.file) { assertNull(it.hdr) }
+            val plain = plainFrame(card.clip)
+            val hdr = HdrSignal(card.transfer)
             for (reversed in listOf(false, true)) {
                 val timeUs = if (reversed) DURATION_US * 3 / 2 else DURATION_US / 2
                 val frame = plainFrame(exported.file, timeUs)
                 val what = "${card.transfer}, exported ${if (reversed) "reversed" else "forwards"}"
-                assertGreys(what, card, frame, place)
+                assertToneMapped(what, plain, hdr, frame, place, ENCODED_SPOTS, ENCODED)
             }
             exported.file.delete()
         }
@@ -221,49 +223,32 @@ class HdrVideoTest {
     }
 
     /**
-     * [actual] is [plain], the same frame's signal as this device gives it, tone-mapped: in
-     * every patch and along the ramp.
+     * The card at [place] in [actual] is [plain], its frame's signal as this device gives it,
+     * tone-mapped: the worst channel of each of [spots] is within [tolerance] levels.
+     *
+     * That is for emulators. A phone rounds the signal its own way, which moved single patches
+     * by up to 15 levels on a Galaxy S9, so there the average has to be.
      */
-    private fun assertToneMapped(what: String, plain: Bitmap, hdr: HdrSignal, actual: Bitmap) {
-        val card = Rect(0, 0, WIDTH)
-        assertClose(what, PATCHES + RAMP) { (x, y) ->
-            val signal = card.colour(plain, x, y).map { it / 255 }.toFloatArray()
-            val expected = ToneMapping.toSdr(signal, hdr).map { it * 255 }.toFloatArray()
-            expected to card.colour(actual, x, y)
-        }
-    }
-
-    /** The greys and the ramp of [card], at [place] in [actual], are its SDR picture's. */
-    private fun assertGreys(what: String, card: Card, actual: Bitmap, place: Rect) {
-        assertClose(what, GREYS + RAMP, ENCODED) { (x, y) ->
-            levels(card.sdr.getPixel(x, y)) to place.colour(actual, x, y)
-        }
-    }
-
-    /**
-     * The worst channel of every spot is within [tolerance] on an emulator. A phone rounds the
-     * signal its own way before it is read, which moved single patches by up to 15 levels on a
-     * Galaxy S9, so there the average has to be.
-     */
-    private fun assertClose(
+    private fun assertToneMapped(
         what: String,
-        spots: List<Pair<Int, Int>>,
-        tolerance: Float = DRAWN,
-        colours: (Pair<Int, Int>) -> Pair<FloatArray, FloatArray>,
+        plain: Bitmap,
+        hdr: HdrSignal,
+        actual: Bitmap,
+        place: Rect = WHOLE,
+        spots: List<Pair<Int, Int>> = PATCHES + RAMP,
+        tolerance: Double = DRAWN,
     ) {
-        val off = spots.map { spot ->
-            val (expected, actual) = colours(spot)
-            spot to (0..2).maxOf { abs(expected[it] - actual[it]) }
+        val off = spots.map { (x, y) ->
+            val signal = WHOLE.colour(plain, x, y).map { it / 255 }.toFloatArray()
+            val expected = ToneMapping.toSdr(signal, hdr)
+            val shown = place.colour(actual, x, y)
+            (0..2).maxOf { abs(expected[it] * 255 - shown[it]) }.toDouble()
         }
-        val (spot, worst) = off.maxBy { it.second }
-        val mean = off.map { it.second }.average()
-        val found = "$what: %.1f levels off at $spot, %.1f on average".format(
-            Locale.ROOT,
-            worst,
-            mean,
-        )
+        val (x, y) = spots[off.indexOf(off.max())]
+        val found = "$what: %.1f levels off at $x, $y, %.1f on average"
+            .format(Locale.ROOT, off.max(), off.average())
         Log.i(TAG, found)
-        assertTrue(found, (if (EMULATOR) worst.toDouble() else mean) <= tolerance)
+        assertTrue(found, (if (EMULATOR) off.max() else off.average()) <= tolerance)
     }
 
     /** The frame of [file] at [timeUs] as the plain program draws it. */
@@ -341,16 +326,19 @@ class HdrVideoTest {
 
         /** The middle of each patch: four rows of ten, the greys first. */
         val PATCHES = listOf(8, 24, 72, 88).flatMap { y -> (0 until 10).map { it * 16 + 8 to y } }
-        val GREYS = PATCHES.take(10)
 
-        /** The ramp, but for its ends, where the encoder smooths the frame's edge. */
+        /** The ramp, but for its ends, where an encoder smooths the frame's edge. */
         val RAMP = (2 until CARD_WIDTH - 2).map { it to 48 }
 
-        /** Levels a frame may be off its own signal put through the maths. */
-        const val DRAWN = 2f
+        /** What has the right colours in a video Clipra encoded: the greys and the ramp. */
+        val ENCODED_SPOTS = PATCHES.take(10) + RAMP
 
-        /** Levels the greys of a video Clipra encoded may be off the card's SDR picture. */
-        const val ENCODED = 6f
+        /** The card filling the frame, as in its clip. */
+        val WHOLE = Rect(0, 0, WIDTH)
+
+        /** How far a drawn frame may be off, in levels, and one that was encoded as well. */
+        const val DRAWN = 2.0
+        const val ENCODED = 10.0
 
         val EMULATOR =
             Build.HARDWARE.contains("ranchu") || Build.FINGERPRINT.contains("generic")

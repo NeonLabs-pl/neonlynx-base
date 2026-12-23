@@ -13,7 +13,6 @@ SDR picture of each in double precision. From it this one writes:
 - core/engine/src/androidTest/assets/golden/hdr/{hlg,pq}.mp4: the cards as an emulator can decode
   them, 8-bit H.264 with the HDR tags, four times as large (640x384, small enough to be edited
   without a proxy), a second at 30 fps.
-- {hlg,pq}.png beside them: the SDR picture of each, from the 8-bit code values.
 
 Needs ffmpeg with libx264 on the PATH and nothing outside Python's standard library. The script
 used was clipra-desktop's at 9a778ec.
@@ -92,10 +91,6 @@ def clip(desktop, transfer):
         input=frame * FRAMES,
         check=True,
     )
-    # Eight bits hold the code values' first eight: y / 219 is (4 * (y + 16) - 64) / 876.
-    exact = [[[4 * v for v in row] for row in plane] for plane in planes]
-    picture = desktop.expected(*exact, transfer)
-    desktop.write_png(os.path.join(ASSETS, f"{transfer}.png"), picture)
 
 
 def main():
