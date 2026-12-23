@@ -5,8 +5,8 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Not 0, which the export's notification uses: Android does not compare extras, so the two
- * would be one PendingIntent, and the download's tap would take the export's place.
+ * A number no other tap of Clipra's has: 0 is Android's own for the tap on the app's grouped
+ * notifications, 2 the export notification's (`ExportService`). Android does not compare extras.
  */
 private const val OPEN_APP_REQUEST = 1
 

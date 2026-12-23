@@ -118,6 +118,13 @@ class ExportService : Service() {
         private const val PROGRESS_ID = 1
         private const val RESULT_ID = 2
 
+        /**
+         * Not 0, which Android uses for the tap on Clipra's grouped notifications: it does not
+         * compare extras, so that tap would open the Saved screen too (#426). 1 is `openApp`'s
+         * (core:models).
+         */
+        private const val OPEN_EXPORT_REQUEST = 2
+
         /** Intent extra the app reads to open the export screens. */
         const val EXTRA_OPEN = "tech.idct.clipra.OPEN"
         const val OPEN_EXPORT = "export"
@@ -140,13 +147,13 @@ class ExportService : Service() {
             ).createNotificationChannel(channel)
         }
 
-        private fun openExport(context: Context): PendingIntent {
+        internal fun openExport(context: Context): PendingIntent {
             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
                 .putExtra(EXTRA_OPEN, OPEN_EXPORT)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             return PendingIntent.getActivity(
                 context,
-                0,
+                OPEN_EXPORT_REQUEST,
                 intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
