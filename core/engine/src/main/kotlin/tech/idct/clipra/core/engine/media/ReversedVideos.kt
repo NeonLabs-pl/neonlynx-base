@@ -25,6 +25,8 @@ import tech.idct.clipra.core.engine.render.RenderClip
 import tech.idct.clipra.core.engine.render.RenderLayer
 import tech.idct.clipra.core.engine.render.RenderSource
 import tech.idct.clipra.core.engine.render.RenderTimeline
+import tech.idct.clipra.core.engine.render.shownSize
+import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Project
@@ -207,20 +209,14 @@ class ReversedVideos @Inject constructor(
     private fun shapeOf(path: String): Shape {
         val extractor = MediaSources.open(context, path)
         try {
-            val track = (0 until extractor.trackCount).first {
-                val mime = extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty()
-                mime.startsWith("video/")
-            }
+            val track = checkNotNull(extractor.videoTrack()) { "No picture in $path" }
             val format = extractor.getTrackFormat(track)
-            val rotation = format.intOrZero(MediaFormat.KEY_ROTATION)
-            val rawWidth = format.getInteger(MediaFormat.KEY_WIDTH)
-            val rawHeight = format.getInteger(MediaFormat.KEY_HEIGHT)
-            val width = if (rotation % 180 == 0) rawWidth else rawHeight
-            val height = if (rotation % 180 == 0) rawHeight else rawWidth
-            val scale = minOf(1f, ProxyGenerator.SHORT_SIDE.toFloat() / minOf(width, height))
-            fun even(side: Int) = maxOf(2, (side * scale / 2).roundToInt() * 2)
             extractor.selectTrack(track)
-            return Shape(even(width), even(height), frameRateOf(extractor, format))
+            val shown = format.shownSize()
+            val shortSide = minOf(shown.width, shown.height)
+            val scale = minOf(1f, ProxyGenerator.SHORT_SIDE.toFloat() / shortSide)
+            fun even(side: Int) = maxOf(2, (side * scale / 2).roundToInt() * 2)
+            return Shape(even(shown.width), even(shown.height), frameRateOf(extractor, format))
         } finally {
             extractor.release()
         }
@@ -235,19 +231,23 @@ class ReversedVideos @Inject constructor(
         }
         val rate = stated?.takeIf { it > 0f } ?: run {
             var frames = 0
-            var lastUs = 0L
-            while (extractor.sampleTime >= 0) {
+            var firstUs = Long.MAX_VALUE
+            var lastUs = Long.MIN_VALUE
+            // A video cut without encoding has times below 0 (`FrameTimes`).
+            while (extractor.sampleTrackIndex >= 0) {
                 frames++
+                firstUs = minOf(firstUs, extractor.sampleTime)
                 lastUs = maxOf(lastUs, extractor.sampleTime)
                 extractor.advance()
             }
-            if (frames > 1 && lastUs > 0) (frames - 1) * 1e6f / lastUs else DEFAULT_FPS.toFloat()
+            if (frames > 1 && lastUs > firstUs) {
+                (frames - 1) * 1e6f / (lastUs - firstUs)
+            } else {
+                DEFAULT_FPS.toFloat()
+            }
         }
         return rate.roundToInt().coerceIn(1, MAX_FPS)
     }
-
-    private fun MediaFormat.intOrZero(key: String): Int =
-        if (containsKey(key)) getInteger(key) else 0
 
     private companion object {
         const val TAG = "ReversedVideos"

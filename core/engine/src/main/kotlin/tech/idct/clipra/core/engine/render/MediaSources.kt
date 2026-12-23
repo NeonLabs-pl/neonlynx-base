@@ -2,7 +2,9 @@ package tech.idct.clipra.core.engine.render
 
 import android.content.Context
 import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
+import tech.idct.clipra.core.model.Size
 import java.io.File
 
 /**
@@ -24,4 +26,41 @@ internal object MediaSources {
             setDataSource(source.removePrefix("file://"))
         }
     }
+
+    /** What the container of [source] says of its picture; null when it has none or can't be read. */
+    fun videoFormat(context: Context, source: String): MediaFormat? =
+        read(context, source) { videoTrack()?.let(::getTrackFormat) }
+
+    /** The MIME type of the sound in [source]; null when it has none or can't be read. */
+    fun soundMime(context: Context, source: String): String? = read(context, source) {
+        (0 until trackCount).firstNotNullOfOrNull { track ->
+            getTrackFormat(track).getString(MediaFormat.KEY_MIME)
+                ?.takeIf { it.startsWith("audio/") }
+        }
+    }
+
+    private fun <T> read(context: Context, source: String, block: MediaExtractor.() -> T?): T? =
+        try {
+            val extractor = open(context, source)
+            try {
+                extractor.block()
+            } finally {
+                extractor.release()
+            }
+        } catch (_: Exception) {
+            null
+        }
+}
+
+/** The track the compositor draws: the first video track, or null. */
+internal fun MediaExtractor.videoTrack(): Int? = (0 until trackCount).firstOrNull {
+    getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+}
+
+/** A video track's size as it is shown, upright. */
+internal fun MediaFormat.shownSize(): Size {
+    val width = getInteger(MediaFormat.KEY_WIDTH)
+    val height = getInteger(MediaFormat.KEY_HEIGHT)
+    val turned = getInteger(MediaFormat.KEY_ROTATION, 0) % 180 != 0
+    return if (turned) Size(height, width) else Size(width, height)
 }
