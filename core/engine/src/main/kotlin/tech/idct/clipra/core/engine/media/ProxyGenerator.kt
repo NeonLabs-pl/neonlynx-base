@@ -28,6 +28,8 @@ import tech.idct.clipra.core.engine.render.LayerCompositor
 import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.hdrSignal
 import tech.idct.clipra.core.engine.render.shownSize
+import tech.idct.clipra.core.engine.render.soundMime
+import tech.idct.clipra.core.engine.render.videoFormat
 import tech.idct.clipra.core.engine.render.videoTimeline
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
@@ -63,8 +65,13 @@ object ProxyGenerator {
     suspend fun generate(context: Context, source: Uri, output: File) {
         output.parentFile?.mkdirs()
         val partial = File(output.path + ".part").apply { delete() }
-        val video = MediaSources.videoFormat(context, source.toString())
-        if (video?.hdrSignal() == null) {
+        // Throws when the file can't be opened, so that ProxyWorker tries again: a proxy made as
+        // if the video were SDR, or had no sound, would stay for good.
+        val (video, sound) = MediaSources.read(context, source.toString()) {
+            videoFormat() to soundMime()
+        }
+        checkNotNull(video) { "No picture in $source" }
+        if (video.hdrSignal() == null) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
                 .setEffects(
                     Effects(emptyList(), listOf(Presentation.createForShortSide(SHORT_SIDE))),
@@ -74,7 +81,6 @@ object ProxyGenerator {
         } else {
             val timesUs = FrameTimes.of(context, source.toString()).shown()
             check(timesUs.isNotEmpty()) { "No frames in $source" }
-            val sound = MediaSources.soundMime(context, source.toString())
             val canvas = File(output.path + ".canvas")
             try {
                 CanvasClips.write(canvas, timesUs.asSequence())

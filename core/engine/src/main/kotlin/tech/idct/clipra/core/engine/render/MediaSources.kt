@@ -28,33 +28,34 @@ internal object MediaSources {
     }
 
     /** What the container of [source] says of its picture; null when it has none or can't be read. */
-    fun videoFormat(context: Context, source: String): MediaFormat? =
-        read(context, source) { videoTrack()?.let(::getTrackFormat) }
-
-    /** The MIME type of the sound in [source]; null when it has none or can't be read. */
-    fun soundMime(context: Context, source: String): String? = read(context, source) {
-        (0 until trackCount).firstNotNullOfOrNull { track ->
-            getTrackFormat(track).getString(MediaFormat.KEY_MIME)
-                ?.takeIf { it.startsWith("audio/") }
-        }
+    fun videoFormat(context: Context, source: String): MediaFormat? = try {
+        read(context, source) { videoFormat() }
+    } catch (_: Exception) {
+        null
     }
 
-    private fun <T> read(context: Context, source: String, block: MediaExtractor.() -> T?): T? =
-        try {
-            val extractor = open(context, source)
-            try {
-                extractor.block()
-            } finally {
-                extractor.release()
-            }
-        } catch (_: Exception) {
-            null
+    /** What [block] reads from the container of [source]; throws when it can't be opened. */
+    fun <T> read(context: Context, source: String, block: MediaExtractor.() -> T): T {
+        val extractor = open(context, source)
+        return try {
+            extractor.block()
+        } finally {
+            extractor.release()
         }
+    }
 }
 
 /** The track the compositor draws: the first video track, or null. */
 internal fun MediaExtractor.videoTrack(): Int? = (0 until trackCount).firstOrNull {
     getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+}
+
+/** What the container says of the picture the compositor draws; null when it has none. */
+internal fun MediaExtractor.videoFormat(): MediaFormat? = videoTrack()?.let(::getTrackFormat)
+
+/** The MIME type of the sound; null when there is none. */
+internal fun MediaExtractor.soundMime(): String? = (0 until trackCount).firstNotNullOfOrNull {
+    getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.takeIf { mime -> mime.startsWith("audio/") }
 }
 
 /** A video track's size as it is shown, upright. */

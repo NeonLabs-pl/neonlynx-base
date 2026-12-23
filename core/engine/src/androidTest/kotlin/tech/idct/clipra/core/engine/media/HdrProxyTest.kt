@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -92,6 +93,32 @@ class HdrProxyTest {
 
         assertTimes((0 until 70).map { it * 1_001_000_000L / 24_000 }, times(proxy))
         assertSameFrames(source, proxy)
+    }
+
+    /**
+     * Taken for an SDR video it would keep Media3's darker proxy for good, and taken for a silent
+     * one a proxy without its sound. With no proxy, `ProxyWorker` tries again.
+     */
+    @Test
+    fun aVideoThatFailsToOpenOnceGetsNoWrongProxy() {
+        val source = clip("late")
+        val proxy = File(dir, "proxy.mp4")
+        val made = (1..4).map { failing ->
+            val opening = context.withOneFailedOpen(source, failing)
+            val made = runCatching {
+                val uri = Uri.parse("content://videos/late")
+                runBlocking { ProxyGenerator.generate(opening, uri, proxy) }
+            }
+            assertEquals("open $failing fails", made.isSuccess, proxy.exists())
+            if (proxy.exists()) {
+                assertSameFrames(source, proxy)
+                assertEquals(soundSizes(source), soundSizes(proxy))
+                proxy.delete()
+            }
+            made.isSuccess
+        }
+        // The first look at the file decides what the proxy is made from.
+        assertFalse(made.first())
     }
 
     @Test
