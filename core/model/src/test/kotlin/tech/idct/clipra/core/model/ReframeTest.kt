@@ -2,6 +2,7 @@ package tech.idct.clipra.core.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,57 @@ class ReframeTest {
 
     private fun samples(vararg points: Point?) =
         points.mapIndexed { i, p -> i * Reframe.SAMPLE_US to p }
+
+    /** A steady pan from x 0.3 to x 0.7 over 4 s: the leash never has to hold it back. */
+    private val moving = (0..40).map { it * Reframe.SAMPLE_US to Point(0.3f + it * 0.01f, 0.5f) }
+
+    /** 41 samples: [from] for the first half, [to] for the second, at y 0.5. */
+    private fun jump(from: Float, to: Float) = samples(
+        *(0..40).map { if (it < 20) Point(from, 0.5f) else Point(to, 0.5f) }.toTypedArray(),
+    )
+
+    /**
+     * A single clip on a [background] with [transform], reframed to 9:16 (Subject, motion 0,
+     * [samples]), then where the subject shows across the copy's width, fraction by fraction,
+     * for every sample that has a point.
+     */
+    private fun subjectXAcrossTheCopy(
+        background: Background,
+        transform: Transform,
+        samples: List<Pair<Long, Point?>>,
+    ): List<Float> {
+        val clip = Clip(
+            "a",
+            ClipType.Video,
+            0,
+            4 * sec,
+            MediaRef("tram", 0, 4 * sec),
+            transform = Keyframed(transform),
+        )
+        val project = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = background),
+            media = listOf(video),
+            layers = listOf(Layer("L1", clips = listOf(clip))),
+        )
+        val copy = Reframe.apply(
+            project,
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            mapOf("a" to samples),
+            0,
+            null,
+        )
+        val result = copy.findClip("a")!!.second.transform
+        return samples.mapNotNull { (time, point) ->
+            point?.let {
+                val transform = result.at(time, Keyframes::transform)
+                val at = ClipGeometry.toFrame(transform, tall, hd, it.x, it.y)
+                at.x / tall.width
+            }
+        }
+    }
 
     @Test
     fun theBoardsFormatsAreOfferedButNeverTheProjectsOwn() {
@@ -125,6 +177,10 @@ class ReframeTest {
         // The window of a 16:9 picture in a 9:16 frame is 0.32 of it: 80 % of half is 0.13.
         assertEquals(0.1266f, Reframe.leash(Transform(), tall, hd).x, 0.001f)
         assertEquals(0.4f, Reframe.leash(Transform(), tall, hd).y, 0.001f)
+        // A crop trims the picture where it is and does not change its size: the leash is the
+        // same with or without one.
+        val cropped = Transform(cropLeft = 0.1f, cropRight = 0.1f)
+        assertEquals(0.1266f, Reframe.leash(cropped, tall, hd).x, 0.001f)
     }
 
     @Test
@@ -229,7 +285,6 @@ class ReframeTest {
                 Layer("L3", clips = listOf(title)),
             ),
         )
-        val moving = (0..40).map { it * Reframe.SAMPLE_US to Point(0.3f + it * 0.01f, 0.5f) }
         val copy = Reframe.apply(
             project,
             AspectRatio.Portrait9x16,
@@ -263,7 +318,6 @@ class ReframeTest {
 
     @Test
     fun aClipPlacedWholeOnBlurFollowsAndCoversLikeAFillClip() {
-        val moving = (0..40).map { it * Reframe.SAMPLE_US to Point(0.3f + it * 0.01f, 0.5f) }
         fun project(background: Background) = Project(
             "p",
             "p",
@@ -286,7 +340,7 @@ class ReframeTest {
                         Clip(
                             "photo",
                             ClipType.Photo,
-                            0,
+                            4 * sec,
                             sec,
                             MediaRef("photo", 0, sec),
                             transform = Keyframed(
@@ -331,6 +385,184 @@ class ReframeTest {
             null,
         )
         assertEquals(Keyframed(Transform()), fixed.findClip("a")!!.second.transform)
+    }
+
+    @Test
+    fun aFollowedBlurClipKeepsItsCropAndFlipInTheCopy() {
+        val croppedAndFlipped = Transform(
+            fit = Fit.Fit,
+            cropLeft = 0.1f,
+            cropRight = 0.1f,
+            flipHorizontal = true,
+        )
+        fun project(background: Background, transform: Transform) = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = background),
+            media = listOf(video),
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        Clip(
+                            "a",
+                            ClipType.Video,
+                            0,
+                            4 * sec,
+                            MediaRef("tram", 0, 4 * sec),
+                            transform = Keyframed(transform),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val samples = mapOf("a" to moving)
+        val onBlur = Reframe.apply(
+            project(Background.Blur, croppedAndFlipped),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        val onBlack = Reframe.apply(
+            project(Background.Black, croppedAndFlipped.copy(fit = Fit.Fill)),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        val (_, a) = onBlur.findClip("a")!!
+        assertEquals(2, a.transform.keyframes.size)
+        assertEquals(0.1f, a.transform.value.cropLeft, 0.0001f)
+        assertEquals(0.1f, a.transform.value.cropRight, 0.0001f)
+        assertTrue(a.transform.value.flipHorizontal)
+        assertTrue(
+            a.transform.keyframes.all {
+                it.value.cropLeft == 0.1f && it.value.cropRight == 0.1f && it.value.flipHorizontal
+            },
+        )
+        assertEquals(onBlack.findClip("a")!!.second.transform, a.transform)
+    }
+
+    @Test
+    fun aFillClipKeepsItsScaleAndCropInTheCopy() {
+        val clip = Clip(
+            "a",
+            ClipType.Video,
+            0,
+            4 * sec,
+            MediaRef("tram", 0, 4 * sec),
+            transform = Keyframed(
+                Transform(fit = Fit.Fill, scale = 1.5f, cropTop = 0.05f, flipVertical = true),
+            ),
+        )
+        val project = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = Background.Black),
+            media = listOf(video),
+            layers = listOf(Layer("L1", clips = listOf(clip))),
+        )
+        val copy = Reframe.apply(
+            project,
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            mapOf("a" to moving),
+            Reframe.DEFAULT_MOTION,
+            null,
+        )
+        val (_, a) = copy.findClip("a")!!
+        assertEquals(2, a.transform.keyframes.size)
+        assertEquals(1.5f, a.transform.value.scale, 0.0001f)
+        assertEquals(0.05f, a.transform.value.cropTop, 0.0001f)
+        assertTrue(a.transform.value.flipVertical)
+        assertTrue(
+            a.transform.keyframes.all {
+                it.value.scale == 1.5f && it.value.cropTop == 0.05f && it.value.flipVertical
+            },
+        )
+    }
+
+    @Test
+    fun theLeashHoldsAJumpingSubjectOnBlurTheSameAsOnBlack() {
+        val jumping = jump(0.1f, 0.9f)
+        fun project(background: Background) = Project(
+            "p",
+            "p",
+            format = Format(ratio = AspectRatio.Landscape16x9, background = background),
+            media = listOf(video),
+            layers = listOf(
+                Layer(
+                    "L1",
+                    clips = listOf(
+                        Clip(
+                            "a",
+                            ClipType.Video,
+                            0,
+                            4 * sec,
+                            MediaRef("tram", 0, 4 * sec),
+                            transform = Keyframed(
+                                Transform(fit = background.fitFor(MediaKind.Video)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val samples = mapOf("a" to jumping)
+        val onBlur = Reframe.apply(
+            project(Background.Blur),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            0,
+            null,
+        )
+        val onBlack = Reframe.apply(
+            project(Background.Black),
+            AspectRatio.Portrait9x16,
+            Reframe.Follow.Subject,
+            samples,
+            0,
+            null,
+        )
+        assertEquals(
+            onBlack.findClip("a")!!.second.transform,
+            onBlur.findClip("a")!!.second.transform,
+        )
+        // Without this, a change of numbers could leave the leash never holding the path, and
+        // the comparison above would pass for the wrong reason.
+        val leash = Reframe.leash(Transform(fit = Fit.Fill), tall, hd)
+        assertNotEquals(Reframe.path(jumping, 0), Reframe.path(jumping, 0, leash))
+    }
+
+    @Test
+    fun theSubjectStaysInTheWindowOnAScaledFillClip() {
+        val track =
+            subjectXAcrossTheCopy(Background.Black, Transform(scale = 1.5f), jump(0.1f, 0.9f))
+        assertTrue("min ${track.min()} max ${track.max()}", track.all { it in 0.09f..0.91f })
+    }
+
+    @Test
+    fun theSubjectStaysInTheWindowOnACroppedFillClip() {
+        val track = subjectXAcrossTheCopy(
+            Background.Black,
+            Transform(cropLeft = 0.1f, cropRight = 0.1f),
+            jump(0.2f, 0.8f),
+        )
+        assertTrue("min ${track.min()} max ${track.max()}", track.all { it in 0.09f..0.91f })
+    }
+
+    @Test
+    fun theSubjectStaysInTheWindowOnACroppedAndFlippedBlurClip() {
+        val track = subjectXAcrossTheCopy(
+            Background.Blur,
+            Transform(fit = Fit.Fit, cropLeft = 0.1f, cropRight = 0.1f, flipHorizontal = true),
+            jump(0.2f, 0.8f),
+        )
+        assertTrue("min ${track.min()} max ${track.max()}", track.all { it in 0.09f..0.91f })
     }
 
     @Test
