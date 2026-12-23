@@ -237,7 +237,7 @@ class ReversedFramesTest {
 
         videos.requestAll(project)
         waitUntil("the copy is being made") { partial.exists() }
-        cache.renewPictures(asset.id, hdr = true)
+        cache.renew(asset.id, MediaCache.Outdated.Pictures)
         assertFalse(proxy.exists())
         val deletedAt = cache.voiceVersion.value
         waitUntil("whoever plays it is told to ask again") { cache.voiceVersion.value > deletedAt }

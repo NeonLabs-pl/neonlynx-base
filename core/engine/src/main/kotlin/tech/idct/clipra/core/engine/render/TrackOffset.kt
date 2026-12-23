@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.Build
+import kotlin.math.abs
 
 /**
  * How far the times Android's extractor gives for a track are from the ones the file says (#437):
@@ -50,3 +51,25 @@ internal fun MediaExtractor.selectTimed(
     val startUs = if (mime.startsWith("video/")) lists.pictureUs else lists.soundUs
     return if (startUs == null) TrackOffset.NONE else TrackOffset(startUs - sampleTime)
 }
+
+/**
+ * Whether Clipra 1.1 and before kept what it made of [source] by wrong times here: by Android 10's
+ * where they aren't the file's, and below Android 12 its decoded sound without the time before a
+ * late start. An encoder's delay (21 ms for AAC at 48 kHz) is no reason to make everything again.
+ */
+internal fun MediaExtractor.hadWrongTimes(context: Context, source: String): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return false
+    videoTrack()?.let { track ->
+        val offset = selectTimed(context, source, track)
+        unselectTrack(track)
+        if (abs(offset.toFile(0)) > ROUNDING_US) return true
+    }
+    val track = soundTrack() ?: return false
+    val offset = selectTimed(context, source, track)
+    return maxOf(abs(offset.toFile(0)), offset.toFile(sampleTime)) > SOUND_OFF_US
+}
+
+/** Two roundings of one time to microseconds can differ by one; no frame is this short. */
+private const val ROUNDING_US = 100L
+
+private const val SOUND_OFF_US = 50_000L

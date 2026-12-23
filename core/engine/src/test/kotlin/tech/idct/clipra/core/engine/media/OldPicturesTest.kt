@@ -165,11 +165,11 @@ class OldPicturesTest {
     fun theNotesTakeNoRoomAndGoWithTheCache() {
         val hdr = asset(video("hlg", MediaFormat.COLOR_TRANSFER_HLG))
         restore(hdr)
-        assertTrue(cache.picturesRenewed(hdr.id))
+        assertTrue(cache.isRenewed(hdr.id))
         assertEquals(0L, cache.sizeBytes())
 
         cache.clear()
-        assertFalse(cache.picturesRenewed(hdr.id))
+        assertFalse(cache.isRenewed(hdr.id))
     }
 
     /**
@@ -246,7 +246,7 @@ class OldPicturesTest {
         // The old pictures go once the photo is being read.
         val reading = object : ContextWrapper(context) {
             override fun getContentResolver(): ContentResolver {
-                cache.renewPictures(asset.id, hdr = true)
+                cache.renew(asset.id, MediaCache.Outdated.Pictures)
                 return super.getContentResolver()
             }
         }

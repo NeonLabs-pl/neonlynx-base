@@ -9,7 +9,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.engine.media.MediaCache
@@ -22,18 +24,26 @@ import tech.idct.clipra.core.model.mediaRangeOf
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/** Waveforms for the timeline (#36), from the media cache, kept in memory while editing. */
+/**
+ * Waveforms for the timeline (#36), from the media cache, kept in memory while editing. One that an
+ * older Clipra made by wrong times is deleted as the project opens (#437): whoever shows it asks
+ * again when the media's number in [versions] changes.
+ */
 class WaveformLoader(private val context: Context, private val cache: MediaCache) {
     private val waves = ConcurrentHashMap<String, Waveform>()
     private val media = ProjectMediaResolver(context, cache, forExport = false, maxImageSide = 0)
 
+    /** How often each media's old files were deleted, by id; 0 for the others. */
+    val versions: StateFlow<Map<String, Int>> get() = cache.pictureVersions
+
     suspend fun waveform(project: Project, mediaId: String): Waveform? {
-        waves[mediaId]?.let { return it }
+        val key = "$mediaId/${cache.pictureVersion(mediaId)}"
+        waves[key]?.let { return it }
         val asset = project.asset(mediaId) ?: return null
         val wave = withContext(Dispatchers.IO) {
             runCatching { Waveforms.waveform(context, asset, cache, media) }.getOrNull()
         } ?: return null
-        waves[mediaId] = wave
+        waves[key] = wave
         return wave
     }
 }
@@ -57,7 +67,8 @@ internal fun SoundWave(
         else -> colors.clip.musicWave
     }
     val source = clip.source
-    val wave by produceState<Waveform?>(null, loader, source?.mediaId) {
+    val version = loader?.versions?.collectAsStateWithLifecycle()?.value?.get(source?.mediaId)
+    val wave by produceState<Waveform?>(null, loader, source?.mediaId, version) {
         if (loader != null && source != null) value = loader.waveform(project, source.mediaId)
     }
     Canvas(modifier = modifier.background(colors.background.copy(alpha = 0.62f))) {

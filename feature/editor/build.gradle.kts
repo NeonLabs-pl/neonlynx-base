@@ -6,6 +6,9 @@ plugins {
 
 android {
     namespace = "tech.idct.clipra.feature.editor"
+    // The engine's clips with edit lists (#437).
+    sourceSets["test"].resources
+        .srcDir(rootDir.resolve("core/engine/src/androidTest/assets/golden/edits"))
 }
 
 dependencies {
