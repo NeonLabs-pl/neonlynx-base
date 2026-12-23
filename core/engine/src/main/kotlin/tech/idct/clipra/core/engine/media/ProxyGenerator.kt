@@ -104,8 +104,9 @@ object ProxyGenerator {
 
     /**
      * [source] drawn by the compositor, tone mapped when it is HDR, at [size] onto [canvas], a
-     * blank clip with a picture at each of the video's own frame times, [timesUs]: person masks and camera motion are made from
-     * the proxy and applied to the original by those times. [sound] is what its sound is, if any.
+     * blank clip with a picture at each of the video's own frame times, [timesUs]: person masks
+     * and camera motion are made from the proxy and applied to the original by those times.
+     * [sound] is what its sound is, if any.
      */
     private fun composited(
         source: Uri,
