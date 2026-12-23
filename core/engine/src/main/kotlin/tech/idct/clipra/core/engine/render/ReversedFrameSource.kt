@@ -1,10 +1,8 @@
 package tech.idct.clipra.core.engine.render
 
 import android.content.Context
-import android.opengl.GLES20
 import android.os.Handler
 import androidx.annotation.OptIn
-import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
 import kotlin.math.roundToInt
@@ -56,7 +54,7 @@ internal class ReversedFrameSource(
     val slotHeight: Int
     val slots: Int
 
-    private val program = GlProgram(Shaders.VERTEX, Shaders.CLIP_EXTERNAL)
+    private val drawer = VideoFrameDrawer()
 
     /** The kept frames in time order, decoded one after the other with nothing between. */
     private val kept = ArrayDeque<Slot>()
@@ -99,7 +97,7 @@ internal class ReversedFrameSource(
         kept.clear()
         free.clear()
         shown = null
-        program.delete()
+        drawer.release()
     }
 
     private fun covers(target: Long): Boolean {
@@ -146,16 +144,7 @@ internal class ReversedFrameSource(
         }
         video.showNext()
         GlUtil.focusFramebufferUsingCurrentContext(slot.fbo, slotWidth, slotHeight)
-        GLES20.glDisable(GLES20.GL_BLEND)
-        program.use()
-        program.setSamplerTexIdUniform("uTex", video.textureId, 0)
-        program.setFloatUniform("uOpacity", 1f)
-        program.setBufferAttribute("aPos", FULL_FRAME, GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
-        program.setBufferAttribute("aUnit", FULL_UNIT, GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
-        program.setFloatsUniform("uTexMatrix", video.textureMatrix)
-        program.bindAttributesAndUniforms()
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GlUtil.checkGlError()
+        drawer.draw(video)
         slot.timeUs = timeUs
         kept.addLast(slot)
     }
@@ -190,7 +179,5 @@ internal class ReversedFrameSource(
         const val MAX_SLOTS = 120
 
         private const val BYTES_PER_PIXEL = 4
-        private val FULL_FRAME: FloatArray = GlUtil.getNormalizedCoordinateBounds()
-        private val FULL_UNIT: FloatArray = GlUtil.getTextureCoordinateBounds()
     }
 }
