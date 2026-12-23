@@ -266,6 +266,8 @@ class OldPicturesTest {
             val hdr = asset(video("strip-$round", MediaFormat.COLOR_TRANSFER_HLG))
             val proxy = cache.proxy(hdr.id).write()
             val source = DataSource.toDataSource(context, Uri.fromFile(proxy))
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 1280, 720)
+            ShadowMediaExtractor.addTrack(DataSource.toDataSource(proxy.path), format, ByteArray(8))
             for (i in 0 until FRAMES) {
                 val picture = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
                 val timeUs = i * MediaCache.FILMSTRIP_STEP_US

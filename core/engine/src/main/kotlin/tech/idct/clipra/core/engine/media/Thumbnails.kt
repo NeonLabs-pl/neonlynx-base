@@ -209,7 +209,9 @@ object Thumbnails {
         exact: Boolean = false,
     ): Bitmap? {
         val source = uri.toString()
-        if (MediaSources.videoFormat(context, source)?.hdrSignal() == null) {
+        // None while the file can't be read: an HDR video taken for SDR would keep a flat picture.
+        val video = MediaSources.videoFormat(context, source) ?: return null
+        if (video.hdrSignal() == null) {
             return retrieved(context, uri, timeUs, width, height, exact)
         }
         return hdrStills.withLock {

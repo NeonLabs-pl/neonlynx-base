@@ -121,6 +121,21 @@ class ThumbnailsTest {
         assertNotNull(Thumbnails.thumbnail(context, video("late"), cache))
     }
 
+    /** Taken for an SDR video, it would keep the retriever's flat picture for good. */
+    @Test
+    fun anHdrVideoThatFailsToOpenOnceGetsNoWrongPicture() = runBlocking {
+        val whole = video("late")
+        val file = File(Uri.parse(whole.uri).path!!)
+        val asset = whole.copy(id = "once", uri = "content://videos/late")
+
+        val opening = context.withOneFailedOpen(file, failing = 1)
+        assertNull(Thumbnails.thumbnail(opening, asset, cache))
+
+        // It opens from now on.
+        val expected = grey(decoded(Thumbnails.thumbnail(context, whole, cache)))
+        assertGrey(expected, decoded(Thumbnails.thumbnail(opening, asset, cache)))
+    }
+
     /** The H.264 file [bytes] with its parameter sets (in `avcC`) overwritten. */
     private fun withoutCodecSettings(bytes: ByteArray): ByteArray {
         val box = "avcC".toByteArray()
