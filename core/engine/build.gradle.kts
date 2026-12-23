@@ -8,6 +8,8 @@ android {
     namespace = "tech.idct.clipra.core.engine"
     // Robolectric's JVM tests (#287).
     testOptions.unitTests.isIncludeAndroidResources = true
+    // The clips with edit lists (#437), which the JVM's and the instrumented tests both read.
+    sourceSets["test"].resources.srcDir("src/androidTest/assets/golden/edits")
 }
 
 dependencies {
