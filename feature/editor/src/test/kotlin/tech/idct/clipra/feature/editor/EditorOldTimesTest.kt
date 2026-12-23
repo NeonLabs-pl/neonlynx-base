@@ -13,7 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,7 +46,9 @@ import tech.idct.clipra.core.engine.media.ReversedVideos
 import tech.idct.clipra.core.engine.media.SoundAnalyzer
 import tech.idct.clipra.core.engine.media.Stabilizer
 import tech.idct.clipra.core.engine.media.VoiceCleaner
+import tech.idct.clipra.core.engine.media.VoiceCleanupWorker
 import tech.idct.clipra.core.engine.media.VoiceRecorder
+import tech.idct.clipra.core.model.AudioSettings
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Cutout
@@ -57,11 +61,12 @@ import tech.idct.clipra.core.model.Recordings
 import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.models.ModelStore
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Person masks an older Clipra kept by the wrong times, of a video cut without encoding on Android
- * 10 (#437): they are deleted as the project opens, and the editor asks for new ones without
- * waiting for an edit.
+ * What an older Clipra kept by the wrong times, of a video cut without encoding on Android 10
+ * (#437): it is deleted as the project opens, and the editor asks for it again without waiting for
+ * an edit. Here person masks, and the recorded sound that noise reduction starts from.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [29])
@@ -96,6 +101,7 @@ class EditorOldTimesTest {
                     durationUs = 2_500_000,
                     width = 320,
                     height = 180,
+                    hasAudio = true,
                 ),
             ),
             layers = listOf(
@@ -109,6 +115,7 @@ class EditorOldTimesTest {
                             2_500_000,
                             MediaRef(MEDIA, 0, 2_500_000),
                             cutout = Cutout(),
+                            audio = AudioSettings(noiseReduction = 0.5f),
                         ),
                     ),
                 ),
@@ -120,7 +127,9 @@ class EditorOldTimesTest {
         val repository =
             ProjectRepository(files, NoIndex, { 0L }, Dispatchers.IO, copies, recordings)
         projects = OpenProjects(repository, scope)
-        cache.cutout(MEDIA).apply { parentFile!!.mkdirs() }.writeText("old masks")
+        for (old in listOf(cache.cutout(MEDIA), cache.voiceRecorded(MEDIA))) {
+            old.apply { parentFile!!.mkdirs() }.writeText("made before")
+        }
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 180)
         ShadowMediaExtractor.addTrack(DataSource.toDataSource(original.path), format, ByteArray(8))
     }
@@ -140,6 +149,22 @@ class EditorOldTimesTest {
 
         awaitMasksAsked()
         assertFalse(cache.cutout(MEDIA).exists())
+    }
+
+    /** Cleaned from the old recorded sound, the new one would have its times for good. */
+    @Test
+    fun noNoiseReductionIsAskedForBeforeTheOldSoundIsGone() {
+        putOriginalBack()
+        val askedBefore = AtomicInteger(-1)
+        // Runs within the delete, on its thread.
+        scope.launch(Dispatchers.Unconfined) {
+            cache.pictureVersions.drop(1).collect { askedBefore.set(cleanupsAsked()) }
+        }
+
+        editor()
+
+        await("noise reduction") { cleanupsAsked() > 0 }
+        assertEquals(0, askedBefore.get())
     }
 
     /** Its masks fit no worse than before while the original can't be looked at. */
@@ -167,13 +192,18 @@ class EditorOldTimesTest {
     private fun masksAsked(): Int = WorkManager.getInstance(context)
         .getWorkInfosForUniqueWork(CutoutWorker.name(MEDIA)).get().size
 
-    private fun awaitMasksAsked() {
+    private fun cleanupsAsked(): Int = WorkManager.getInstance(context)
+        .getWorkInfosByTag(VoiceCleanupWorker::class.java.name).get().size
+
+    private fun awaitMasksAsked() = await("masks") { masksAsked() > 0 }
+
+    private fun await(what: String, asked: () -> Boolean) {
         repeat(500) {
             shadowOf(Looper.getMainLooper()).idle()
-            if (masksAsked() > 0) return
+            if (asked()) return
             Thread.sleep(10)
         }
-        error("The editor never asked for the masks")
+        error("The editor never asked for the $what")
     }
 
     private fun settle() {
