@@ -58,7 +58,7 @@ class OpenAppTest {
         // Made as ExportService makes its own, which the download must neither take nor replace.
         val export = PendingIntent.getActivity(
             context,
-            0,
+            2,
             context.packageManager.getLaunchIntentForPackage(context.packageName)!!
                 .putExtra("tech.idct.clipra.OPEN", "export")
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
