@@ -80,6 +80,20 @@ class HdrProxyTest {
         assertSameFrames(source, proxy)
     }
 
+    /**
+     * The muxer counts in 1/90000 s, and at 23.976 fps few frames are on a whole one: the canvas's
+     * last picture is 3 us after the video's last frame.
+     */
+    @Test
+    fun aVideoAtFilmRateKeepsItsLastFrame() {
+        val source = clip("film")
+
+        val proxy = proxy(source)
+
+        assertTimes((0 until 70).map { it * 1_001_000_000L / 24_000 }, times(proxy))
+        assertSameFrames(source, proxy)
+    }
+
     @Test
     fun aPortraitClipComesOutUpright() {
         val proxy = proxy(clip("portrait"))

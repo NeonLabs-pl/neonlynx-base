@@ -102,8 +102,8 @@ object ProxyGenerator {
         canvas: File,
         sound: String?,
     ): Composition {
-        val timeline =
-            videoTimeline(source.toString(), size, timesUs.last() + 1, canvasRate(timesUs))
+        val endUs = timesUs.last() + TAIL_US
+        val timeline = videoTimeline(source.toString(), size, endUs, canvasRate(timesUs))
         val picture = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(canvas)))
             .setRemoveAudio(true)
             .setEffects(Effects(emptyList(), listOf(LayerCompositor(timeline))))
@@ -177,6 +177,13 @@ object ProxyGenerator {
             continuation.invokeOnCancellation { main.post { transformer?.cancel() } }
         }
     }
+
+    /**
+     * How long the timeline goes on after the last frame. The canvas's picture for a frame can
+     * come a few microseconds after it, since the muxer rounds times to 1/90000 s, and past the
+     * timeline's end the compositor draws black.
+     */
+    private const val TAIL_US = 1_000_000L
 
     private const val MIN_CANVAS_RATE = 30
 
