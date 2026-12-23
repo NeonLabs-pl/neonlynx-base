@@ -101,6 +101,7 @@ android {
 dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:data"))
+    implementation(project(":core:engine"))
     implementation(project(":feature:home"))
     implementation(project(":feature:editor"))
     implementation(project(":feature:effects"))
@@ -127,6 +128,11 @@ dependencies {
     // Reading a share (#338) and the share sheet's match against the manifest.
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.ext.junit)
+    // The export notification's tap, through the real activity (#431).
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.runner)
+    // Compose UI test brings Espresso 3.5, which fails on Android 16 and later.
+    testImplementation(libs.androidx.test.espresso.core)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

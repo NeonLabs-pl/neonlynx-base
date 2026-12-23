@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import tech.idct.clipra.core.data.settings.SettingsRepository
 import tech.idct.clipra.core.designsystem.ClipraTheme
 import tech.idct.clipra.core.designsystem.adaptive.ProvideWindowLayout
+import tech.idct.clipra.core.engine.export.ExportManager
 import tech.idct.clipra.feature.export.ExportService
 import tech.idct.clipra.monetization.ads.AdConsent
 import tech.idct.clipra.navigation.ClipraNavHost
@@ -50,6 +51,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var settings: SettingsRepository
 
+    @Inject
+    lateinit var exports: ExportManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
                     ProvideWindowLayout {
                         ClipraNavHost(
                             openExport = openExport.intValue,
+                            exportState = { exports.state.value },
                             // Ad consent is asked once the user is past onboarding (#62).
                             onProjectsShown = {
                                 lifecycleScope.launch { adConsent.gather(this@MainActivity) }

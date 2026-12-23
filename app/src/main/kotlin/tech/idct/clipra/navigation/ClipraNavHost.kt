@@ -13,6 +13,7 @@ import tech.idct.clipra.BuildConfig
 import tech.idct.clipra.core.designsystem.gallery.DesignSystemGallery
 import tech.idct.clipra.core.designsystem.placeholder.Board
 import tech.idct.clipra.core.designsystem.placeholder.BoardPlaceholder
+import tech.idct.clipra.core.engine.export.ExportState
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Layout
 import tech.idct.clipra.core.model.edit.takesFilters
@@ -97,6 +98,8 @@ fun ClipraNavHost(
     navController: NavHostController = rememberNavController(),
     /** Changes each time the export notification is tapped. */
     openExport: Int = 0,
+    /** The export as it stands, read when the notification is tapped. */
+    exportState: () -> ExportState,
     /** Called the first time the projects show in this run, after onboarding. */
     onProjectsShown: () -> Unit = {},
     /** The first run starts at onboarding; later runs at the projects. */
@@ -111,7 +114,7 @@ fun ClipraNavHost(
         onProjectsShown()
     }
     LaunchedEffect(openExport) {
-        if (openExport > 0) navController.navigate(ExportProgressRoute())
+        if (openExport > 0) navController.openExport(exportState())
     }
     // Over the projects, so a first run goes through onboarding first.
     LaunchedEffect(share) {
@@ -313,6 +316,25 @@ internal fun homeActions(navController: NavController): HomeActions = HomeAction
         navController.navigate(EditorRoute(it, findMissing = true))
     },
 )
+
+/**
+ * A tap on the export notification (#431). The tap itself brings Clipra to the front; an export
+ * screen opens only for an export there is to show, as [state] says.
+ *
+ * - With none ([ExportState.Idle]: the video was seen already, or Android ended Clipra since),
+ *   the app stays where it is. The progress screen has nothing to show then.
+ * - There is never a second export screen: closing a Saved screen dismisses the export, which
+ *   would leave one below it with nothing. An open Saved screen comes to the front instead, and
+ *   a new progress screen takes the place of an open one.
+ */
+internal fun NavController.openExport(state: ExportState) {
+    if (state == ExportState.Idle) return
+    // Both checks are needed: popBackStack returns false when Saved is in front already.
+    val savedOpen = currentDestination?.hasRoute<ExportDoneRoute>() == true ||
+        popBackStack<ExportDoneRoute>(inclusive = false)
+    if (savedOpen) return
+    navigate(ExportProgressRoute()) { popUpTo<ExportProgressRoute> { inclusive = true } }
+}
 
 /** Onboarding and the two ad slots are passed through: Back never returns to them. */
 private val passThroughBoards = setOf(
