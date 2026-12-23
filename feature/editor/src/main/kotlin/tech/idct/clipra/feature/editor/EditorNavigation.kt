@@ -751,6 +751,7 @@ internal fun EditorRoute(
         Filmstrip(filmstrips, project, clip, width, height, timelineDps)
     }
     if (tablet) {
+        val pictureVersions by filmstrips.versions.collectAsStateWithLifecycle()
         TabletEditorScreen(
             state = state,
             playing = playing,
@@ -789,7 +790,8 @@ internal fun EditorRoute(
             previewOverlay = previewOverlay,
             filmstrip = filmstrip,
             waveforms = waveforms,
-            thumbnail = filmstrips::thumbnail,
+            thumbnail = { filmstrips.thumbnail(project, it) },
+            pictureVersions = pictureVersions,
             panels = actions.tabletPanels,
         )
     } else {

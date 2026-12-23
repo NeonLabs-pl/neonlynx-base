@@ -6,6 +6,7 @@ import android.net.Uri
 import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.GlUtil
@@ -15,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -29,6 +31,7 @@ import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Format
 import tech.idct.clipra.core.model.FrameRate
 import tech.idct.clipra.core.model.Layer
+import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaRef
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Speed
@@ -182,21 +185,8 @@ class ReversedFramesTest {
     fun thePreviewPlaysTheCopyLaidOutBackToFront() {
         val cache = MediaCache(File(dir, "cache"))
         val asset = MediaInspector.inspect(context, Uri.fromFile(video))
-        val clip = Clip(
-            "reversed",
-            ClipType.Video,
-            0,
-            DURATION_US,
-            MediaRef(asset.id, 0, DURATION_US),
-            speed = Speed(reverse = true),
-        )
-        val project = Project(
-            id = "reversed",
-            name = "Reversed",
-            format = Format(frameRate = FrameRate.Fps30),
-            media = listOf(asset),
-            layers = listOf(Layer("L1", clips = listOf(clip))),
-        )
+        val project = reversedProject(asset)
+        val clip = project.layers.single().clips.single()
         assertTrue(ReversedVideos(context, cache).prepare(project, clip))
         val copy = cache.reversedVideo(asset.id, 0, DURATION_US)
         assertTrue(copy.exists())
@@ -226,6 +216,62 @@ class ReversedFramesTest {
         for ((timeUs, number) in shown) {
             val expected = frameTimes.indexOf(expectedFrame(sourceTimeAt(played, timeUs, 30), 30))
             assertEquals("at $timeUs us", expected, number)
+        }
+    }
+
+    /**
+     * The proxy an older Clipra made of an HDR video is deleted while a copy is made from it
+     * (#436, ADR 0009, point 6): the copy isn't kept, and it didn't fail, so it is made again
+     * from what is there then.
+     */
+    @Test
+    fun aCopyMadeFromADeletedProxyIsNotKeptAndIsMadeAgain() {
+        val cache = MediaCache(File(dir, "cache"))
+        val asset = MediaInspector.inspect(context, Uri.fromFile(video))
+        val project = reversedProject(asset)
+        val proxy = cache.proxy(asset.id)
+        video.copyTo(proxy)
+        val copy = cache.reversedVideo(asset.id, 0, DURATION_US)
+        val partial = File(copy.path + ".part")
+        val videos = ReversedVideos(context, cache)
+
+        videos.requestAll(project)
+        waitUntil("the copy is being made") { partial.exists() }
+        cache.renewPictures(asset.id, hdr = true)
+        assertFalse(proxy.exists())
+        val deletedAt = cache.voiceVersion.value
+        waitUntil("whoever plays it is told to ask again") { cache.voiceVersion.value > deletedAt }
+        assertFalse(copy.exists())
+        assertFalse(partial.exists())
+
+        videos.requestAll(project)
+        waitUntil("the copy is made again") { copy.exists() }
+    }
+
+    /** The whole of [asset] played back to front. */
+    private fun reversedProject(asset: MediaAsset): Project {
+        val clip = Clip(
+            "reversed",
+            ClipType.Video,
+            0,
+            DURATION_US,
+            MediaRef(asset.id, 0, DURATION_US),
+            speed = Speed(reverse = true),
+        )
+        return Project(
+            id = "reversed",
+            name = "Reversed",
+            format = Format(frameRate = FrameRate.Fps30),
+            media = listOf(asset),
+            layers = listOf(Layer("L1", clips = listOf(clip))),
+        )
+    }
+
+    private fun waitUntil(what: String, done: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + 30_000
+        while (!done()) {
+            assertTrue("$what: not within 30 s", SystemClock.elapsedRealtime() < end)
+            SystemClock.sleep(2)
         }
     }
 

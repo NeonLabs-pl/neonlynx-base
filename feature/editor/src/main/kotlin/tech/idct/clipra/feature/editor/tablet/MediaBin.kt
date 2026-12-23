@@ -61,6 +61,7 @@ internal fun MediaBin(
     onImport: () -> Unit,
     onAdd: (mediaId: String) -> Unit,
     thumbnail: suspend (mediaId: String) -> ImageBitmap?,
+    pictureVersions: Map<String, Int>,
     modifier: Modifier = Modifier,
 ) {
     val colors = ClipraTheme.colors
@@ -131,6 +132,7 @@ internal fun MediaBin(
                             asset = asset,
                             used = asset.id in used,
                             thumbnail = thumbnail,
+                            pictureVersion = pictureVersions[asset.id],
                             onClick = { onAdd(asset.id) },
                         )
                     }
@@ -174,12 +176,16 @@ internal fun MediaBin(
     }
 }
 
-/** A picture of the media with its length (or IMG), a tick when it is on the timeline. */
+/**
+ * A picture of the media with its length (or IMG), a tick when it is on the timeline. The
+ * picture is asked for again when [pictureVersion] changes.
+ */
 @Composable
 private fun MediaTile(
     asset: MediaAsset,
     used: Boolean,
     thumbnail: suspend (mediaId: String) -> ImageBitmap?,
+    pictureVersion: Int?,
     onClick: () -> Unit,
 ) {
     val colors = ClipraTheme.colors
@@ -214,7 +220,7 @@ private fun MediaTile(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                val picture by produceState<ImageBitmap?>(null, asset.id) {
+                val picture by produceState<ImageBitmap?>(null, asset.id, pictureVersion) {
                     value = thumbnail(asset.id)
                 }
                 picture?.let {

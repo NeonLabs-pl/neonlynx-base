@@ -55,22 +55,32 @@ class StillRenderer(private val context: Context) {
 
     companion object {
         /** One frame in a GL context made for this call alone, on the calling thread. */
-        fun renderOnce(context: Context, timeline: RenderTimeline, timeUs: Long): Bitmap {
+        fun renderOnce(
+            context: Context,
+            timeline: RenderTimeline,
+            timeUs: Long,
+            listener: LayerCompositor.Listener? = null,
+        ): Bitmap {
             val display = GlUtil.getDefaultEglDisplay()
             val eglContext = GlUtil.createEglContext(display)
             GlUtil.createFocusedPlaceholderEglSurface(eglContext, display)
             try {
-                return draw(context, timeline, timeUs)
+                return draw(context, timeline, timeUs, listener)
             } finally {
                 GlUtil.destroyEglContext(display, eglContext)
             }
         }
 
         /** Draws with the GL context current on this thread. */
-        private fun draw(context: Context, timeline: RenderTimeline, timeUs: Long): Bitmap {
+        private fun draw(
+            context: Context,
+            timeline: RenderTimeline,
+            timeUs: Long,
+            listener: LayerCompositor.Listener? = null,
+        ): Bitmap {
             val width = timeline.width
             val height = timeline.height
-            val program = LayerCompositor(timeline).toGlShaderProgram(context, false)
+            val program = LayerCompositor(timeline, listener).toGlShaderProgram(context, false)
                 as BaseGlShaderProgram
             val texture = GlUtil.createTexture(width, height, false)
             val fbo = GlUtil.createFboForTexture(texture)

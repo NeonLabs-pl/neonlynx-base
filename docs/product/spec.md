@@ -101,6 +101,7 @@ Screens: `Color`, `Color--hsl`, `Color--lut`, `TabletEditor--color-tab`.
 - LUT: built-in and imported `.cube` files, with strength.
 - Before and after split, Auto, Reset, Paste to other clips.
 - Adjustment clips: a clip on any layer that grades every layer below it for its duration.
+- HDR videos (HLG and PQ, as many phones record them) are converted to SDR, the same way in the preview, the export, thumbnails, filmstrips and the Cutout board, and on the desktop. Exports are SDR. Previews and thumbnails that an older version made of them are made again once, when the project opens.
 
 ## 10. Text
 

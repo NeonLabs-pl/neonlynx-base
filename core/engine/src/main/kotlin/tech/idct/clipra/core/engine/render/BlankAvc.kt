@@ -19,8 +19,12 @@ internal object BlankAvc {
     private const val MBS_PER_SIDE = SIDE / 16
     private const val MBS = MBS_PER_SIDE * MBS_PER_SIDE
 
-    /** frame_num has 8 bits: a group of pictures (a second, at most 60) stays below 256. */
+    /** frame_num has 8 bits, so a group of pictures has at most [MAX_GROUP]. */
     private const val LOG2_MAX_FRAME_NUM = 8
+    const val MAX_GROUP = 1 shl LOG2_MAX_FRAME_NUM
+
+    /** A key frame a second, for quick seeks. */
+    private const val GROUP_US = 1_000_000L
 
     /** Level 3.0, as common as levels get; the stream needs far less. */
     private const val LEVEL = 30
@@ -102,7 +106,7 @@ internal object BlankAvc {
 
     /** The P picture [frameNum] pictures after its group's IDR, every macroblock skipped. */
     fun skipped(frameNum: Int): ByteArray {
-        require(frameNum in 1 until (1 shl LOG2_MAX_FRAME_NUM)) { "frame_num $frameNum" }
+        require(frameNum in 1 until MAX_GROUP) { "frame_num $frameNum" }
         return nal(2, NAL_SLICE) {
             ue(0) // first_mb_in_slice
             ue(SLICE_P)
@@ -114,6 +118,23 @@ internal object BlankAvc {
             se(0) // slice_qp_delta
             ue(1) // disable_deblocking_filter_idc
             ue(MBS) // mb_skip_run: the whole picture
+        }
+    }
+
+    /**
+     * For pictures at [timesUs], in order: how many pictures after its group's IDR each one is,
+     * 0 for the IDR itself. A group ends after a second or [MAX_GROUP] pictures, whichever is
+     * first.
+     */
+    fun placesInGroup(timesUs: Sequence<Long>): Sequence<Int> = sequence {
+        var place = 0
+        var startUs = 0L
+        for (timeUs in timesUs) {
+            if (place == 0 || place == MAX_GROUP || timeUs - startUs >= GROUP_US) {
+                place = 0
+                startUs = timeUs
+            }
+            yield(place++)
         }
     }
 

@@ -46,12 +46,14 @@ class CachedProjectPictures @Inject constructor(
     private val making = Mutex()
 
     override suspend fun picture(projectId: String, mediaId: String): ImageBitmap? {
-        pictures.get(mediaId)?.let { return it }
+        // The editor may have had an HDR video's thumbnail made again (ADR 0009, point 6).
+        val key = "$mediaId/${cache.pictureVersion(mediaId)}"
+        pictures.get(key)?.let { return it }
         val picture = withContext(Dispatchers.IO) {
             val file = cached(mediaId) ?: make(projectId, mediaId)
             file?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap()
         } ?: return null
-        pictures.put(mediaId, picture)
+        pictures.put(key, picture)
         return picture
     }
 
@@ -73,6 +75,9 @@ class CachedProjectPictures @Inject constructor(
         val made = project?.asset(mediaId)?.let { asset ->
             try {
                 Thumbnails.thumbnail(context, asset, cache)
+            } catch (e: CancellationException) {
+                // Home was left while the picture waited for its turn: it can still be made.
+                throw e
             } catch (_: Exception) {
                 null
             }

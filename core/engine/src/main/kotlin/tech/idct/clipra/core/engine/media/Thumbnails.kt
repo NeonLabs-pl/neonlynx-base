@@ -7,63 +7,106 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Log
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.VideoStills
+import tech.idct.clipra.core.engine.render.hdrSignal
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import java.io.File
 import java.io.IOException
 
-/** Stills for Home, the media bin and the timeline's filmstrips, cached as JPEG files. */
+/**
+ * Stills for Home, the media bin and the timeline's filmstrips, cached as JPEG files. Frames of
+ * an HDR file are drawn by the compositor, as the preview and the export show them (ADR 0009,
+ * point 5); every other video, the proxies of HDR ones included, is read with
+ * `MediaMetadataRetriever`.
+ */
 object Thumbnails {
     private const val THUMBNAIL_SIZE = 320
     private const val FILMSTRIP_HEIGHT = 96
 
+    /**
+     * One still of an HDR file at a time: each opens a decoder of its own, a clip's filmstrip
+     * asks for up to 64 at once, and a phone has only a few. A coroutine lock, so the ones that
+     * wait hold no thread.
+     */
+    private val hdrStills = Mutex()
+
     /** The cached thumbnail of [asset], made on first use; null for sound or unreadable media. */
-    fun thumbnail(context: Context, asset: MediaAsset, cache: MediaCache): File? {
-        val file = cache.thumbnail(asset.id)
-        if (file.exists()) return file
-        val bitmap = when (asset.kind) {
-            MediaKind.Photo -> decodePhoto(context, Uri.parse(asset.uri), THUMBNAIL_SIZE)
+    suspend fun thumbnail(context: Context, asset: MediaAsset, cache: MediaCache): File? =
+        cached(cache, asset.id, cache.thumbnail(asset.id)) {
+            when (asset.kind) {
+                MediaKind.Photo -> decodePhoto(context, Uri.parse(asset.uri), THUMBNAIL_SIZE)
 
-            MediaKind.Video -> frame(
-                context,
-                Uri.parse(asset.uri),
-                0,
-                THUMBNAIL_SIZE,
-                THUMBNAIL_SIZE,
-            )
+                MediaKind.Video -> frame(
+                    context,
+                    Uri.parse(asset.uri),
+                    0,
+                    THUMBNAIL_SIZE,
+                    THUMBNAIL_SIZE,
+                )
 
-            MediaKind.Audio -> null
-        } ?: return null
-        return save(bitmap, file)
-    }
+                MediaKind.Audio -> null
+            }
+        }
 
     /**
      * Filmstrip frame [index] (one per second of the media), read from the proxy when there is
      * one; null when the media can't be read.
      */
-    fun filmstripFrame(context: Context, asset: MediaAsset, cache: MediaCache, index: Int): File? {
-        val file = cache.filmstripFrame(asset.id, index)
-        if (file.exists()) return file
+    suspend fun filmstripFrame(
+        context: Context,
+        asset: MediaAsset,
+        cache: MediaCache,
+        index: Int,
+    ): File? = cached(cache, asset.id, cache.filmstripFrame(asset.id, index)) {
         val proxy = cache.proxy(asset.id)
         val uri = if (proxy.exists()) Uri.fromFile(proxy) else Uri.parse(asset.uri)
         val width = if (asset.height > 0) asset.width * FILMSTRIP_HEIGHT / asset.height else 0
         val timeUs = index * MediaCache.FILMSTRIP_STEP_US
-        val bitmap =
-            frame(context, uri, timeUs, width.coerceAtLeast(1), FILMSTRIP_HEIGHT) ?: return null
-        return save(bitmap, file)
+        frame(context, uri, timeUs, width.coerceAtLeast(1), FILMSTRIP_HEIGHT)
+    }
+
+    /**
+     * [file], a picture of [mediaId], made from what [read] gives unless it is there; null when
+     * that is nothing. A picture that may have been read from an old file, deleted meanwhile
+     * ([MediaCache.keepPicture]), is read again.
+     */
+    private suspend fun cached(
+        cache: MediaCache,
+        mediaId: String,
+        file: File,
+        read: suspend () -> Bitmap?,
+    ): File? {
+        do {
+            val version = cache.pictureVersion(mediaId)
+            if (file.exists()) return file
+            val bitmap = read()
+            if (bitmap != null &&
+                save(bitmap, file) { move -> cache.keepPicture(mediaId, version, move) }
+            ) {
+                return file
+            }
+        } while (cache.pictureVersion(mediaId) != version)
+        return null
     }
 
     /**
      * The picture of [asset] at [sourceTimeUs] (in the asset's own time), no larger than
      * [maxSide], read from the proxy when there is one: the still that live filter thumbnails
-     * start from. Null when the media can't be read.
+     * start from. A video's key frame nearest to that time, or with [exact] its frame there, as
+     * the Cutout board needs it to pick a colour from. Null when the media can't be read.
      */
-    fun still(
+    suspend fun still(
         context: Context,
         asset: MediaAsset,
         cache: MediaCache,
         sourceTimeUs: Long,
         maxSide: Int,
+        exact: Boolean = false,
     ): Bitmap? {
         if (asset.kind ==
             MediaKind.Photo
@@ -81,7 +124,7 @@ object Thumbnails {
         }
         val width = maxOf(1, (size.width * scale).toInt())
         val height = maxOf(1, (size.height * scale).toInt())
-        return frame(context, uri, sourceTimeUs, width, height)
+        return frame(context, uri, sourceTimeUs, width, height, exact)
     }
 
     /**
@@ -156,31 +199,63 @@ object Thumbnails {
         ExifInterface.ORIENTATION_ROTATE_270,
     )
 
-    private fun frame(context: Context, uri: Uri, timeUs: Long, width: Int, height: Int): Bitmap? =
-        try {
-            MediaMetadataRetriever().use { retriever ->
-                retriever.setDataSource(context, uri)
-                retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    width,
-                    height,
-                )
-            }
-        } catch (_: RuntimeException) {
-            null
+    /** The frame of the video [uri] at [timeUs], fitted into [width] × [height]. */
+    private suspend fun frame(
+        context: Context,
+        uri: Uri,
+        timeUs: Long,
+        width: Int,
+        height: Int,
+        exact: Boolean = false,
+    ): Bitmap? {
+        val source = uri.toString()
+        // None while the file can't be read: an HDR video taken for SDR would keep a flat picture.
+        val video = MediaSources.videoFormat(context, source) ?: return null
+        if (video.hdrSignal() == null) {
+            return retrieved(context, uri, timeUs, width, height, exact)
         }
+        return hdrStills.withLock {
+            try {
+                VideoStills.draw(context, source, timeUs, exact, width, height)
+            } catch (e: Exception) {
+                // Whatever a decoder or GL throws, as when the file goes meanwhile.
+                Log.w("Thumbnails", "No still of an HDR video at $timeUs us", e)
+                null
+            }
+        }
+    }
 
-    private fun save(bitmap: Bitmap, file: File): File {
+    private fun retrieved(
+        context: Context,
+        uri: Uri,
+        timeUs: Long,
+        width: Int,
+        height: Int,
+        exact: Boolean,
+    ): Bitmap? = try {
+        MediaMetadataRetriever().use { retriever ->
+            retriever.setDataSource(context, uri)
+            val option = if (exact) {
+                MediaMetadataRetriever.OPTION_CLOSEST
+            } else {
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            }
+            retriever.getScaledFrameAtTime(timeUs, option, width, height)
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    /** Writes [bitmap] and has [keep] move it to [file]; false when that didn't. */
+    private fun save(bitmap: Bitmap, file: File, keep: (move: () -> Unit) -> Boolean): Boolean {
         file.parentFile?.mkdirs()
         // A file of its own for each writer: Home and the editor can make the same still at once.
         val partial = File.createTempFile(file.name, ".part", file.parentFile)
         try {
             partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            partial.renameTo(file)
+            return keep { partial.renameTo(file) }
         } finally {
             partial.delete()
         }
-        return file
     }
 }

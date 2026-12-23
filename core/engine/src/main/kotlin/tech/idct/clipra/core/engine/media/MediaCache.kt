@@ -26,6 +26,74 @@ class MediaCache(private val root: File) {
         voiceChanges.update { it + 1 }
     }
 
+    /**
+     * Says that [mediaId]'s pictures are made with today's tone mapping of HDR videos (ADR 0009,
+     * point 6): an empty file, which goes when the cache is cleared.
+     */
+    private fun toneMappingNote(mediaId: String): File =
+        File(root, "tone-mapping/$mediaId-v$TONE_MAPPING")
+
+    /** Whether [renewPictures] has nothing to do for [mediaId]. */
+    internal fun picturesRenewed(mediaId: String): Boolean = toneMappingNote(mediaId).exists()
+
+    /**
+     * Notes that [mediaId]'s pictures are made with today's tone mapping, once, and for an [hdr]
+     * video first deletes those an older Clipra made: its proxy, thumbnail, filmstrip and
+     * reversed copies, which are then made again as after a cleared cache. The check, the
+     * deletes and the note are one step: an import and an opening project may ask at once, and
+     * the second must not delete what was made after the first.
+     */
+    internal fun renewPictures(mediaId: String, hdr: Boolean) {
+        synchronized(pictureLock) {
+            if (picturesRenewed(mediaId)) return
+            if (hdr && deletePictures(mediaId)) {
+                // Only now: whoever read an old file until here has the number before.
+                pictureDeletes.update { it + (mediaId to pictureVersion(mediaId) + 1) }
+                voiceReady()
+            }
+            val note = toneMappingNote(mediaId)
+            note.parentFile?.mkdirs()
+            note.createNewFile()
+        }
+    }
+
+    /**
+     * Deletes the pictures of [mediaId]; false when there were none. The filmstrip's folder
+     * stays, since a frame may be on its way into it, and so does everything that isn't a
+     * picture, such as the reversed sound beside the reversed copies.
+     */
+    private fun deletePictures(mediaId: String): Boolean {
+        val filmstrip = filmstripFrame(mediaId, 0).parentFile?.listFiles().orEmpty()
+        val reversed = File(root, REVERSED).listFiles { file ->
+            file.name.startsWith("$mediaId-") && file.name.endsWith(".mp4")
+        }.orEmpty()
+        val old = listOf(proxy(mediaId), thumbnail(mediaId)) + filmstrip + reversed
+        return old.count { it.delete() } > 0
+    }
+
+    private val pictureLock = Any()
+    private val pictureDeletes = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** Each media's [pictureVersion], for those above 0. */
+    val pictureVersions: StateFlow<Map<String, Int>> = pictureDeletes.asStateFlow()
+
+    /**
+     * How often the pictures of [mediaId] were deleted because an older Clipra had made them.
+     * Who keeps a picture in memory asks for it before reading the file and keeps it by this
+     * number too; who makes one reads it before opening the source, for [keepPicture].
+     */
+    fun pictureVersion(mediaId: String): Int = pictureVersions.value[mediaId] ?: 0
+
+    /**
+     * Runs [move], which puts a picture of [mediaId] in its place, unless old pictures were
+     * deleted since [version]: then it may have been read from one of them, and nothing would
+     * make it again. False when it was not run.
+     */
+    internal fun keepPicture(mediaId: String, version: Int, move: () -> Unit): Boolean =
+        synchronized(pictureLock) {
+            (pictureVersion(mediaId) == version).also { if (it) move() }
+        }
+
     /** The 720p H.264 proxy the editor plays instead of the original. */
     fun proxy(mediaId: String): File = File(root, "proxies/$mediaId.mp4")
 
@@ -64,14 +132,14 @@ class MediaCache(private val root: File) {
      * of the media, back to front.
      */
     fun reversedSound(key: String, fromUs: Long, toUs: Long): File =
-        File(root, "reversed/$key-$fromUs-$toUs.wav")
+        File(root, "$REVERSED/$key-$fromUs-$toUs.wav")
 
     /**
      * A reversed clip's picture for the preview (#229): [mediaId] from [fromUs] to [toUs] at
      * proxy size, laid out back to front (`ReversedVideos`).
      */
     fun reversedVideo(mediaId: String, fromUs: Long, toUs: Long): File =
-        File(root, "reversed/$mediaId-$fromUs-$toUs.mp4")
+        File(root, "$REVERSED/$mediaId-$fromUs-$toUs.mp4")
 
     /**
      * [mediaId]'s sound decoded to 16-bit PCM WAV below Android 12 (#268), from its start, as the
@@ -100,7 +168,7 @@ class MediaCache(private val root: File) {
     /**
      * Changes each time a cleaned voice, an analysis, person masks (#50), a camera motion (#54),
      * a proxy (#217), a reversed clip's picture (#229) or a decoded sound (#268) are ready, so
-     * the preview can pick them up.
+     * the preview can pick them up, and when files it may play were deleted.
      */
     val voiceVersion: StateFlow<Int> = voiceChanges.asStateFlow()
 
@@ -108,5 +176,12 @@ class MediaCache(private val root: File) {
 
     companion object {
         const val FILMSTRIP_STEP_US = 1_000_000L
+        private const val REVERSED = "reversed"
+
+        /**
+         * The version of the tone mapping (`ToneMapping`) the pictures of HDR videos are made
+         * with. A new one makes them again, once, for every HDR video whose original is there.
+         */
+        private const val TONE_MAPPING = 1
     }
 }

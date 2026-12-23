@@ -53,7 +53,7 @@ class BlankAvcTest {
     @Test
     fun noStartCodeInsideAUnit() {
         val units = listOf(BlankAvc.sps, BlankAvc.pps, BlankAvc.idr(0), BlankAvc.idr(1)) +
-            (1 until 60).map { BlankAvc.skipped(it) }
+            (1 until BlankAvc.MAX_GROUP).map { BlankAvc.skipped(it) }
         for (unit in units) {
             for (i in 0 until unit.size - 2) {
                 val zeroZero = unit[i].toInt() == 0 && unit[i + 1].toInt() == 0
@@ -61,6 +61,26 @@ class BlankAvcTest {
             }
         }
     }
+
+    @Test
+    fun aGroupEndsAfterASecond() {
+        val thirty = (0 until 90L).map { it * 1_000_000 / 30 }
+        assertEquals(List(3) { 0 until 30 }.flatten(), places(thirty))
+        // Uneven times, the first above 0: a second from each group's own start.
+        val uneven = listOf(400_000L, 900_000, 1_399_999, 1_400_000, 2_300_000, 2_500_000)
+        assertEquals(listOf(0, 1, 2, 0, 1, 0), places(uneven))
+    }
+
+    /** At 300 frames a second, frame_num would run out before the second does. */
+    @Test
+    fun aGroupEndsAfter256Pictures() {
+        val fast = (0 until 600L).map { it * 1_000_000 / 300 }
+        val expected = (0 until 256) + (0 until 256) + (0 until 88)
+        assertEquals(expected, places(fast))
+        for (place in places(fast)) if (place > 0) BlankAvc.skipped(place)
+    }
+
+    private fun places(timesUs: List<Long>) = BlankAvc.placesInGroup(timesUs.asSequence()).toList()
 
     private fun bits(write: BlankAvc.BitWriter.() -> Unit): String {
         val writer = BlankAvc.BitWriter().apply(write)

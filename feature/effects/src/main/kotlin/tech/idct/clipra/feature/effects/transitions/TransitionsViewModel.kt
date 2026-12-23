@@ -182,7 +182,7 @@ class TransitionsViewModel @Inject constructor(
     }
 
     /** [clip]'s picture [offsetUs] into it. */
-    private fun still(project: Project, clip: Clip, offsetUs: Long, side: Int): Bitmap? {
+    private suspend fun still(project: Project, clip: Clip, offsetUs: Long, side: Int): Bitmap? {
         val source = clip.source ?: return null
         val asset = project.asset(source.mediaId) ?: return null
         val timeUs = clip.mediaTimeAt(offsetUs.coerceAtLeast(0)) ?: return null
