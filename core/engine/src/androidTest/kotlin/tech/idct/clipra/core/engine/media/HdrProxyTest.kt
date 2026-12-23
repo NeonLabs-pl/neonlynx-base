@@ -10,7 +10,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -24,6 +23,7 @@ import tech.idct.clipra.core.engine.render.shownSize
 import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.Size
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
@@ -103,22 +103,23 @@ class HdrProxyTest {
     fun aVideoThatFailsToOpenOnceGetsNoWrongProxy() {
         val source = clip("late")
         val proxy = File(dir, "proxy.mp4")
-        val made = (1..4).map { failing ->
+        for (failing in 0..4) {
             val opening = context.withOneFailedOpen(source, failing)
-            val made = runCatching {
+            val error = runCatching {
                 val uri = Uri.parse("content://videos/late")
                 runBlocking { ProxyGenerator.generate(opening, uri, proxy) }
-            }
-            assertEquals("open $failing fails", made.isSuccess, proxy.exists())
+            }.exceptionOrNull()
+
+            assertEquals("open $failing fails: $error", error == null, proxy.exists())
+            if (failing == 0) assertNull(error)
+            // Not an error of Media3's, which converts no HDR on an emulator: it wasn't asked.
+            if (failing == 1) assertTrue("$error", error is IOException)
             if (proxy.exists()) {
                 assertSameFrames(source, proxy)
                 assertEquals(soundSizes(source), soundSizes(proxy))
                 proxy.delete()
             }
-            made.isSuccess
         }
-        // The first look at the file decides what the proxy is made from.
-        assertFalse(made.first())
     }
 
     @Test

@@ -13,7 +13,7 @@ import java.io.FileNotFoundException
 
 /**
  * This context, with every content link opening [file], except that the open number [failing],
- * counted from 1, fails: an original that can't be read for a moment.
+ * counted from 1, fails: an original that can't be read for a moment. None fails for 0.
  */
 internal fun Context.withOneFailedOpen(file: File, failing: Int): Context {
     val resolver = ContentResolver.wrap(OneFailedOpen(file, failing))
