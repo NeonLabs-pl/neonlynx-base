@@ -1,6 +1,8 @@
 package tech.idct.clipra.core.engine.media
 
+import android.content.ContentResolver
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -230,6 +232,30 @@ class OldPicturesTest {
         var kept = false
         assertTrue(cache.keepPicture(hdr.id, cache.pictureVersion(hdr.id)) { kept = true })
         assertTrue(kept)
+    }
+
+    /** Its tile would stay empty otherwise. A photo here, whose reading a test can be part of. */
+    @Test
+    fun aRefusedPictureIsReadAgain() = runBlocking {
+        val photo = File(folder.root, "photo.png")
+        val picture = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        photo.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = Uri.fromFile(photo).toString()
+        val asset = MediaAsset("photo", uri, MediaKind.Photo, "photo.png", 0, 64, 48)
+        cache.proxy(asset.id).write()
+        // The old pictures go once the photo is being read.
+        val reading = object : ContextWrapper(context) {
+            override fun getContentResolver(): ContentResolver {
+                cache.renewPictures(asset.id, hdr = true)
+                return super.getContentResolver()
+            }
+        }
+
+        val made = Thumbnails.thumbnail(reading, asset, cache)
+
+        assertEquals(1, cache.pictureVersion(asset.id))
+        assertEquals(cache.thumbnail(asset.id), made)
+        assertTrue(cache.thumbnail(asset.id).exists())
     }
 
     /** The timeline asks for its frames while the project opens. */
