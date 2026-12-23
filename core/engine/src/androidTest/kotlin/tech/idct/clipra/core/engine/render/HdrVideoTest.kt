@@ -227,7 +227,7 @@ class HdrVideoTest {
      * tone-mapped: the worst channel of each of [spots] is within [tolerance] levels.
      *
      * That is for emulators. A phone rounds the signal its own way, which moved single patches
-     * by up to 15 levels on a Galaxy S9, so there the average has to be.
+     * by up to 18 levels on a Galaxy S9, so there the average has to be.
      */
     private fun assertToneMapped(
         what: String,
