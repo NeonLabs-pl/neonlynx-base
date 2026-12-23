@@ -181,6 +181,9 @@ class ReframeTest {
         // same with or without one.
         val cropped = Transform(cropLeft = 0.1f, cropRight = 0.1f)
         assertEquals(0.1266f, Reframe.leash(cropped, tall, hd).x, 0.001f)
+        val croppedAllRound = cropped.copy(cropTop = 0.1f, cropBottom = 0.1f)
+        assertEquals(0.1266f, Reframe.leash(croppedAllRound, tall, hd).x, 0.001f)
+        assertEquals(0.4f, Reframe.leash(croppedAllRound, tall, hd).y, 0.001f)
     }
 
     @Test
@@ -208,6 +211,19 @@ class ReframeTest {
             ClipGeometry.toFrame(face, Size(1080, 1080), portrait, 0.5f, 0.5f).y,
             1f,
         )
+    }
+
+    @Test
+    fun theWindowStaysOnTheDrawnPartOfACroppedClip() {
+        // A subject at the source's edge is cropped away: the window stops where the drawn
+        // part ends, not where the whole source does.
+        val sides = Transform(cropLeft = 0.1f, cropRight = 0.1f)
+        val across = Reframe.centreOn(sides, tall, hd, Point(1f, 0.5f))
+        assertEquals(1080f, ClipGeometry.corners(across, tall, hd).maxOf { it.x }, 1f)
+        // The same down, with a portrait clip in a landscape frame.
+        val topAndBottom = Transform(cropTop = 0.1f, cropBottom = 0.1f)
+        val down = Reframe.centreOn(topAndBottom, hd, tall, Point(0.5f, 1f))
+        assertEquals(1080f, ClipGeometry.corners(down, hd, tall).maxOf { it.y }, 1f)
     }
 
     @Test
@@ -455,7 +471,13 @@ class ReframeTest {
             4 * sec,
             MediaRef("tram", 0, 4 * sec),
             transform = Keyframed(
-                Transform(fit = Fit.Fill, scale = 1.5f, cropTop = 0.05f, flipVertical = true),
+                Transform(
+                    fit = Fit.Fill,
+                    scale = 1.5f,
+                    cropTop = 0.05f,
+                    cropBottom = 0.02f,
+                    flipVertical = true,
+                ),
             ),
         )
         val project = Project(
@@ -477,10 +499,12 @@ class ReframeTest {
         assertEquals(2, a.transform.keyframes.size)
         assertEquals(1.5f, a.transform.value.scale, 0.0001f)
         assertEquals(0.05f, a.transform.value.cropTop, 0.0001f)
+        assertEquals(0.02f, a.transform.value.cropBottom, 0.0001f)
         assertTrue(a.transform.value.flipVertical)
         assertTrue(
             a.transform.keyframes.all {
-                it.value.scale == 1.5f && it.value.cropTop == 0.05f && it.value.flipVertical
+                it.value.scale == 1.5f && it.value.cropTop == 0.05f &&
+                    it.value.cropBottom == 0.02f && it.value.flipVertical
             },
         )
     }
