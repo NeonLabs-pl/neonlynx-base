@@ -158,10 +158,11 @@ object Reframe {
     /**
      * How far, in fractions of the [source] picture, the crop's middle may be from the subject
      * and still show it with a margin: [KEEP_IN] of half the window the [frame] cuts from the
-     * picture as [transform] places it.
+     * picture as [transform] places it. A crop does not count: it trims the picture where it is
+     * without changing its size.
      */
     fun leash(transform: Transform, frame: Size, source: Size): Point {
-        val corners = ClipGeometry.corners(transform.copy(x = 0f, y = 0f), frame, source)
+        val corners = ClipGeometry.uncroppedCorners(transform.copy(x = 0f, y = 0f), frame, source)
         val width = corners.maxOf { it.x } - corners.minOf { it.x }
         val height = corners.maxOf { it.y } - corners.minOf { it.y }
         return Point(
