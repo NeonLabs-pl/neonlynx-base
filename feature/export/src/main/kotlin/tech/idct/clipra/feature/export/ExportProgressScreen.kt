@@ -78,10 +78,17 @@ class ExportProgressViewModel @Inject constructor(
 
     private var seeing = false
 
+    /** Android ended Clipra, or its activity, with this screen open, and brought it back. */
+    private val restored = savedState.get<Boolean>("opened") == true
+
+    /** The export ended with the process: there is nothing to show. */
+    val gone = restored && exports.state.value == ExportState.Idle
+
     init {
-        // Opened from Export with a project, to start it (unless one is running).
+        savedState["opened"] = true
+        // Opened from Export with a project, to start it, once (unless one is running).
         val starting = savedState.get<String>("projectId")
-            ?.takeIf { exports.state.value !is ExportState.Running }
+            ?.takeIf { !restored && exports.state.value !is ExportState.Running }
         // The last export's result, finished while no one watched, isn't this one's. Taken for
         // it, this screen opened the saved video before the new export had even started.
         if (starting != null) exports.dismiss()

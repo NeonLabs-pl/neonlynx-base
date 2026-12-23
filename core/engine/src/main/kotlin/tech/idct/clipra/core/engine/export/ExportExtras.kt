@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import tech.idct.clipra.core.model.Project
 import tech.idct.clipra.core.model.Srt
 import tech.idct.clipra.core.model.export.ExportExtra
@@ -23,6 +24,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 
 /** A file saved next to an export (#59), as Saved to Gallery lists it. */
+@Serializable
 data class SavedExtra(val extra: ExportExtra, val fileName: String, val uri: String)
 
 /**
