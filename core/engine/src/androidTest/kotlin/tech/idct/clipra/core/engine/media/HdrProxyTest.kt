@@ -5,14 +5,12 @@ import android.graphics.Color
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
-import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,13 +48,9 @@ class HdrProxyTest {
         val source = clip("late")
         val proxy = proxy(source)
 
-        // The picture starts after its sound. Android 10's extractor ignores the edit list that
-        // says so, in the original and the proxy alike (#437), so the times are fixed from
-        // Android 11 on.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val ticks = (0 until 90).map { it * 2_994L + 180 * (it * 7 % 5) }
-            assertTimes(ticks.map { 400_000 + it * 100 / 9 }, times(proxy))
-        }
+        // The picture starts after its sound.
+        val ticks = (0 until 90).map { it * 2_994L + 180 * (it * 7 % 5) }
+        assertTimes(ticks.map { 400_000 + it * 100 / 9 }, times(proxy))
         assertTimes(times(source), times(proxy))
         assertSameFrames(source, proxy)
         assertEquals(soundSizes(source), soundSizes(proxy))
@@ -68,8 +62,6 @@ class HdrProxyTest {
      */
     @Test
     fun aVideoCutWithoutEncodingGetsAProxy() {
-        // Android 10's extractor ignores the edit list (#437).
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
         val source = clip("trimmed")
         val listed = FrameTimes.of(context, source.path)
         assertEquals(-500_000L, listed.at(0, -1))
@@ -147,8 +139,11 @@ class HdrProxyTest {
     }
 
     /** When each frame of [file] shows; frames that never do have times below 0. */
-    private fun times(file: File): List<Long> = read(file, { videoTrack()!! }) { sampleTime }
-        .filter { it >= 0 }.sorted()
+    private fun times(file: File): List<Long> {
+        val listed = FrameTimes.of(context, file.path)
+        val frames = read(file, { videoTrack()!! }) { sampleTime }.size
+        return List(frames) { listed.at(it, NOT_LISTED) }.filter { it >= 0 }
+    }
 
     /** The size of each piece of [file]'s sound: the same ones when it was copied. */
     private fun soundSizes(file: File): List<Int> {
@@ -203,4 +198,9 @@ class HdrProxyTest {
     }
 
     private fun grey(picture: Bitmap, x: Int, y: Int): Int = Color.green(picture.getPixel(x, y))
+
+    private companion object {
+        /** Off any frame's time, so that a frame left out of the list is seen. */
+        const val NOT_LISTED = Long.MAX_VALUE / 2
+    }
 }

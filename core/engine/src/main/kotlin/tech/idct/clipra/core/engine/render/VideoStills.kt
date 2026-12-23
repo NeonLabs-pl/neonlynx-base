@@ -35,13 +35,13 @@ internal object VideoStills {
         try {
             val track = checkNotNull(extractor.videoTrack()) { "No picture in $source" }
             size = fitted(extractor.getTrackFormat(track).shownSize(), maxWidth, maxHeight)
-            extractor.selectTrack(track)
+            val offset = extractor.selectTimed(context, source, track)
             atUs = if (exact) {
                 // The compositor draws nothing before the first picture, a key frame.
-                val keyUs = extractor.keyFrameUs(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                maxOf(timeUs, keyUs)
+                val mode = MediaExtractor.SEEK_TO_PREVIOUS_SYNC
+                maxOf(timeUs, extractor.keyFrameUs(timeUs, mode, offset))
             } else {
-                extractor.keyFrameUs(timeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                extractor.keyFrameUs(timeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC, offset)
             }
         } finally {
             extractor.release()
@@ -64,10 +64,11 @@ internal object VideoStills {
     }
 
     /** The time of the key frame a seek to [timeUs] in [mode] reaches, or of the next one. */
-    private fun MediaExtractor.keyFrameUs(timeUs: Long, mode: Int): Long {
-        seekTo(timeUs, mode)
-        if (sampleTrackIndex < 0) seekTo(timeUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
-        return if (sampleTrackIndex < 0) timeUs else sampleTime
+    private fun MediaExtractor.keyFrameUs(timeUs: Long, mode: Int, offset: TrackOffset): Long {
+        val seekUs = offset.toExtractor(timeUs)
+        seekTo(seekUs, mode)
+        if (sampleTrackIndex < 0) seekTo(seekUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
+        return if (sampleTrackIndex < 0) timeUs else offset.toFile(sampleTime)
     }
 
     /** [video] scaled into [maxWidth] × [maxHeight], up or down, its shape kept. */

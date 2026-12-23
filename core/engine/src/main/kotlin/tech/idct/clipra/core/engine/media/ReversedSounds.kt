@@ -153,16 +153,6 @@ class ReversedSounds @Inject constructor(
         }
     }
 
-    private fun BufferedOutputStream.silence(bytes: Long) {
-        val zeros = ByteArray(BUFFER)
-        var left = bytes
-        while (left > 0) {
-            val count = minOf(left, zeros.size.toLong()).toInt()
-            write(zeros, 0, count)
-            left -= count
-        }
-    }
-
     companion object {
         private const val BUFFER = 64 * 1024
         private const val BLOCK_FRAMES = 16 * 1024
@@ -173,6 +163,17 @@ class ReversedSounds @Inject constructor(
         /** What a reversed sound is named after: the cleaned voice it reverses, or the media. */
         fun key(asset: MediaAsset, voice: String?): String =
             voice?.let { File(it).nameWithoutExtension } ?: asset.id
+    }
+}
+
+/** Writes [bytes] zeros: silence in 16-bit PCM. */
+internal fun BufferedOutputStream.silence(bytes: Long) {
+    val zeros = ByteArray(64 * 1024)
+    var left = bytes
+    while (left > 0) {
+        val count = minOf(left, zeros.size.toLong()).toInt()
+        write(zeros, 0, count)
+        left -= count
     }
 }
 

@@ -316,22 +316,32 @@ class EditorViewModel @Inject constructor(
                 combine(opened.state.map { it.project }, mediaCache.voiceVersion) { p, _ -> p }
                     .collectLatest {
                         withContext(Dispatchers.IO) {
+                            importer.renew(it.media)
                             reversedVideos.requestAll(it)
                             decodedSounds.requestAll(it)
                             reversedSounds.requestAll(it)
                         }
                     }
             }
+            // What the cache lost, or was asked for elsewhere, and again once old files were
+            // deleted (#437): cleaned voices (#39), person masks (#50), camera motion (#54) and
+            // the speech a clip set to duck under all speech goes down for.
+            launch {
+                combine(
+                    opened.state.map { it.project }.distinctUntilChanged(),
+                    mediaCache.pictureVersions,
+                ) { project, _ -> project }
+                    .collect { project ->
+                        appScope.launch(Dispatchers.IO) {
+                            importer.renew(project.media)
+                            voices.requestAll(project)
+                            cutouts.requestAll(project)
+                            stabilizer.requestAll(project)
+                            analyzer.requestSpeech(project)
+                        }
+                    }
+            }
             opened.state.collect { session ->
-                // Cleaned voices (#39) the cache lost, or that were asked for elsewhere.
-                appScope.launch(Dispatchers.IO) {
-                    voices.requestAll(session.project)
-                    // Person masks (#50) and camera motion (#54) the cache lost.
-                    cutouts.requestAll(session.project)
-                    stabilizer.requestAll(session.project)
-                    // The speech a clip set to duck under all speech goes down for.
-                    analyzer.requestSpeech(session.project)
-                }
                 mutableState.update { state ->
                     state.copy(
                         project = session.project,

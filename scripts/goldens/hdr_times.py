@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the short HDR clips whose frame times and turn the proxies and stills have to keep (#436).
+"""Makes the short clips whose frame times, turn and edit lists Clipra has to keep (#436, #437).
 
     python3 scripts/goldens/hdr_times.py
 
@@ -16,14 +16,28 @@ a proxy.
 - portrait.mp4: stored lying and turned upright by its matrix, light above and dark below.
 
 Every frame of the first three is one grey of its own, far from its neighbours' greys, so a picture
-says whether it is the right frame. Needs ffmpeg with libx264 on the PATH.
+says whether it is the right frame.
+
+And golden/edits/{untouched,cut,cut-behind-key,late-sound}.mp4: the same greys in SDR, with B-frames,
+and a beep that starts with frame 45 and lasts half a second. The sound is AAC.
+
+- untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
+  B-frames and of the AAC encoder.
+- cut.mp4: that one cut from 0.5 s without encoding, half-way between two key frames.
+- cut-behind-key.mp4: all of its frames, with edit lists that start at 1.2 s, behind the second key
+  frame, as an editor writes them that copies the file whole.
+- late-sound.mp4: the sound starts 0.38 s after the picture, the beep still with frame 45.
+
+Needs ffmpeg with libx264 on the PATH.
 """
 
 import os
+import struct
 import subprocess
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
 ASSETS = os.path.join(ROOT, "core/engine/src/androidTest/assets/golden/hdr")
+EDITS = os.path.join(ROOT, "core/engine/src/androidTest/assets/golden/edits")
 TAGS = "setparams=range=tv:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"
 GREYS = "geq=lum='60+mod(N*53,140)':cb=128:cr=128"
 SIZE = "320x180"
@@ -42,12 +56,65 @@ def picture(filters, fps=FPS):
     return ["-f", "lavfi", "-i", source]
 
 
+def beep(start, seconds):
+    on = f"between(t,{start},{start + 0.5})"
+    source = f"sine=frequency=440:sample_rate=48000:duration={seconds}"
+    return ["-f", "lavfi", "-i", f"{source},volume=8:enable='{on}',volume=0:enable='not({on})'"]
+
+
+def start_later(source, target, seconds):
+    """Copies a file whose tracks have one edit each, starting them [seconds] later."""
+    data = bytearray(open(source, "rb").read())
+
+    def box(name, start=0):
+        return data.index(name, start) + 4
+
+    movie_scale = struct.unpack_from(">I", data, box(b"mvhd") + 12)[0]
+    track = 0
+    for _ in range(data.count(b"trak")):
+        track = box(b"trak", track)
+        scale = struct.unpack_from(">I", data, box(b"mdhd", track) + 12)[0]
+        edit = box(b"elst", track) + 8
+        length, start = struct.unpack_from(">Ii", data, edit)
+        length -= round(seconds * movie_scale)
+        struct.pack_into(">Ii", data, edit, length, start + round(seconds * scale))
+        struct.pack_into(">I", data, box(b"tkhd", track) + 20, length)
+        struct.pack_into(">I", data, box(b"mvhd") + 16, length)
+    with open(target, "wb") as out:
+        out.write(data)
+
+
 SOUND = ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={SECONDS}"]
 ENCODE = [
     "-c:v", "libx264", "-preset", "slow", "-crf", "10", "-g", str(FPS), "-bf", "0",
     "-sc_threshold", "0",
     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k",
 ]
+
+
+def edits():
+    os.makedirs(EDITS, exist_ok=True)
+
+    def path(name):
+        return os.path.join(EDITS, name)
+
+    tags = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+    source = f"color=c=gray:s={SIZE}:r={FPS}:d={SECONDS},{GREYS},format=yuv420p,{tags}"
+    whole, sound = path("untouched.mp4"), path("sound.m4a")
+    b_frames = [*ENCODE]
+    b_frames[b_frames.index("-bf") + 1] = "2"
+    try:
+        ffmpeg("-f", "lavfi", "-i", source, *beep(1.5, SECONDS), *b_frames, whole)
+        ffmpeg("-ss", "0.5", "-i", whole, "-c", "copy", path("cut.mp4"))
+        start_later(whole, path("cut-behind-key.mp4"), 1.2)
+        ffmpeg(*beep(1.1, 2.6), "-c:a", "aac", "-b:a", "64k", sound)
+        ffmpeg(
+            "-itsoffset", "0.4", "-i", sound, "-i", whole, "-map", "1:v", "-map", "0:a",
+            "-c", "copy", path("late-sound.mp4"),
+        )
+    finally:
+        if os.path.exists(sound):
+            os.remove(sound)
 
 
 def main():
@@ -75,6 +142,7 @@ def main():
     finally:
         if os.path.exists(whole):
             os.remove(whole)
+    edits()
 
 
 if __name__ == "__main__":

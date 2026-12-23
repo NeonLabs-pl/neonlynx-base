@@ -1,7 +1,6 @@
 package tech.idct.clipra.core.engine.media
 
 import android.content.Context
-import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +28,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.selectTimed
+import tech.idct.clipra.core.engine.render.soundMime
+import tech.idct.clipra.core.engine.render.soundTrack
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
@@ -43,6 +45,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToLong
 
 /**
  * The media's sound decoded once to 16-bit PCM WAV below Android 12 (#268), which the preview
@@ -54,10 +57,12 @@ import kotlin.coroutines.resumeWithException
  * Each copy is made by the export's own decoder: Transformer, in analyzer mode, reads the
  * original with Media3's extractors and `MediaCodec` as an export does, and every sample it
  * decodes is written as it comes, at the media's own rate and channels, from the media's start
- * to its end in one pass. The mix is still made as the sound plays, by the same composition in
- * the preview and the export (volumes, fades, normalization, ducking, speed, the layers summed),
- * so an edit is heard at once, and the two mix the same samples: Transformer and
- * `CompositionPlayer` mix a project played from its copies to the same samples
+ * to its end in one pass. Media3 passes over the time before a sound that starts after its
+ * picture, so that much silence is written first (#437). The mix is still made as the sound
+ * plays, by the same composition in the preview and the export (volumes, fades, normalization,
+ * ducking, speed, the layers summed), so an edit is heard at once, and the two mix the same
+ * samples: Transformer and `CompositionPlayer` mix a project played from its copies to the same
+ * samples
  * (`DecodedSoundsTest`). Read from the originals, they don't: on a Galaxy S9 the preview played
  * an untrimmed AAC clip a frame (1024 samples) later than the export, and the export played a
  * trimmed one a frame late, from the moment before its in point (the decoder starts at the
@@ -151,7 +156,8 @@ class DecodedSounds @Inject constructor(
                     return@synchronized true
                 }
                 if (stopped()) return@synchronized false
-                runBlocking { write(source, file, stopped) }
+                val lateUs = lateUs(asset, source)
+                runBlocking { write(source, lateUs, file, stopped) }
                 cache.voiceReady()
                 true
             } catch (e: Exception) {
@@ -185,28 +191,29 @@ class DecodedSounds @Inject constructor(
      */
     private fun needsCopy(asset: MediaAsset, source: String): Boolean {
         if (asset.durationUs > MAX_US) return false
-        val extractor = MediaSources.open(context, source)
-        try {
-            val mimes = (0 until extractor.trackCount).mapNotNull {
-                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
-            }
-            val sound = mimes.firstOrNull { it.startsWith("audio/") } ?: return false
-            return sound != MimeTypes.AUDIO_RAW
-        } finally {
-            extractor.release()
-        }
+        val sound = MediaSources.read(context, source) { soundMime() } ?: return false
+        return sound != MimeTypes.AUDIO_RAW
     }
 
+    /** How long after the media's start its sound starts, by its file; at most the media's length. */
+    private fun lateUs(asset: MediaAsset, source: String): Long =
+        MediaSources.read(context, source) {
+            val track = soundTrack() ?: return@read 0
+            val offset = selectTimed(context, source, track)
+            offset.toFile(sampleTime).coerceIn(0, asset.durationUs)
+        }
+
     /**
-     * Decodes the sound of [source] as an export does and writes it to [out]: Transformer in
-     * analyzer mode (nothing is encoded or written but by [PcmTap]) with the tap as the item's
-     * only audio effect, so it gets the decoder's samples before anything changes them. When
-     * [stopped] turns true, the tap cancels the decode as a cancel of the caller would.
+     * Decodes the sound of [source], which starts [lateUs] after its media, as an export does and
+     * writes it to [out]: Transformer in analyzer mode (nothing is encoded or written but by
+     * [PcmTap]) with the tap as the item's only audio effect, so it gets the decoder's samples
+     * before anything changes them. When [stopped] turns true, the tap cancels the decode as a
+     * cancel of the caller would.
      */
-    private suspend fun write(source: String, out: File, stopped: () -> Boolean) {
+    private suspend fun write(source: String, lateUs: Long, out: File, stopped: () -> Boolean) {
         out.parentFile?.mkdirs()
         val part = File(out.path + ".part").apply { delete() }
-        val tap = PcmTap(part, stopped)
+        val tap = PcmTap(part, lateUs, stopped)
         val item = EditedMediaItem.Builder(MediaItem.fromUri(MediaSources.uri(source)))
             .setRemoveVideo(true)
             .setEffects(Effects(listOf(tap), emptyList()))
@@ -255,13 +262,16 @@ class DecodedSounds @Inject constructor(
     }
 
     /**
-     * Writes every sample that passes into [file] as 16-bit PCM WAV, and passes it on unchanged.
-     * The decoders Media3 uses give 16-bit samples; another encoding fails the copy, and the
-     * clips keep reading the compressed sound. Once [stopped] is true at a buffer, it writes no
-     * more and calls [onStop].
+     * Writes [lateUs] of silence and then every sample that passes into [file] as 16-bit PCM WAV,
+     * and passes the samples on unchanged. The decoders Media3 uses give 16-bit samples; another
+     * encoding fails the copy, and the clips keep reading the compressed sound. Once [stopped] is
+     * true at a buffer, it writes no more and calls [onStop].
      */
-    private class PcmTap(private val file: File, private val stopped: () -> Boolean) :
-        BaseAudioProcessor() {
+    private class PcmTap(
+        private val file: File,
+        private val lateUs: Long,
+        private val stopped: () -> Boolean,
+    ) : BaseAudioProcessor() {
         private val out = BufferedOutputStream(file.outputStream(), BUFFER).apply {
             write(ByteArray(PcmWav.HEADER))
         }
@@ -306,6 +316,12 @@ class DecodedSounds @Inject constructor(
             inputBuffer.get(bytes, 0, count)
             synchronized(this) {
                 if (!finished && !stopping) {
+                    if (written == 0L) {
+                        val format = checkNotNull(shape)
+                        val frames = (lateUs * format.sampleRate / 1e6).roundToLong()
+                        written = frames * format.channelCount * 2
+                        out.silence(written)
+                    }
                     out.write(bytes, 0, count)
                     written += count
                 }

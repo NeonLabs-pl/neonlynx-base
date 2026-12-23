@@ -72,6 +72,12 @@ internal class VideoFrameSource(
     }
     private val surface = Surface(surfaceTexture)
     private val extractor = MediaSources.open(context, path)
+
+    /**
+     * From the extractor's times, which the codec is fed and gives back, to the file's, which
+     * everything else here speaks in (#437).
+     */
+    private val offset: TrackOffset
     private val codec: MediaCodec
 
     // Shared by the GL thread and the decoder thread, under [lock].
@@ -113,7 +119,7 @@ internal class VideoFrameSource(
             val mime = extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty()
             mime.startsWith("video/")
         }
-        extractor.selectTrack(track)
+        offset = extractor.selectTimed(context, path, track)
         val format = extractor.getTrackFormat(track)
         val rotation = format.getIntegerOrDefault(MediaFormat.KEY_ROTATION)
         val rawWidth = format.getInteger(MediaFormat.KEY_WIDTH)
@@ -198,12 +204,13 @@ internal class VideoFrameSource(
 
     /**
      * Moves to the last key frame at or before [timeUs] (the first one when none is), for
-     * reading frame by frame with [nextFrameUs]. Returns that key frame's time.
+     * reading frame by frame with [nextFrameUs]. Returns that key frame's time, below 0 when the
+     * video was cut after it.
      */
     fun seekToKeyFrame(timeUs: Long): Long {
         seekTo(timeUs)
         val keyUs = synchronized(lock) { seekKeyUs }
-        return keyUs.takeIf { it >= 0 } ?: timeUs
+        return keyUs.takeIf { it != NONE } ?: timeUs
     }
 
     /**
@@ -408,8 +415,10 @@ internal class VideoFrameSource(
             codec.flush()
         }
         inputQueued = false
-        extractor.seekTo(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        val keyUs = extractor.sampleTime.takeIf { it >= 0 } ?: NONE
+        extractor.seekTo(offset.toExtractor(timeUs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        // At the end of the file the extractor has no track, and -1 for the time.
+        val keyUs =
+            if (extractor.sampleTrackIndex < 0) NONE else offset.toFile(extractor.sampleTime)
         inputDone = false
         synchronized(lock) {
             seekKeyUs = keyUs
@@ -444,7 +453,7 @@ internal class VideoFrameSource(
             if (endsStream) {
                 endOfStream = true
             } else {
-                decoded.addLast(Decoded(index, info.presentationTimeUs))
+                decoded.addLast(Decoded(index, offset.toFile(info.presentationTimeUs)))
                 decodedFrames++
             }
             lock.notifyAll()

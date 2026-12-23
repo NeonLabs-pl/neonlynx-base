@@ -1,0 +1,248 @@
+package tech.idct.clipra.core.engine.media
+
+import android.content.Context
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
+import tech.idct.clipra.core.model.MediaAsset
+import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.SharedCopies
+import tech.idct.clipra.core.model.VoiceCleanup
+import tech.idct.clipra.core.model.VoiceEngine
+import java.io.File
+
+/**
+ * What an older Clipra made on Android 10 of media whose edit list its extractor ignores (#437):
+ * all of it was made or is kept by times the file doesn't mean, so it goes once, when a project
+ * opens or the media is imported again, and is made again as after a cleared cache. And how long
+ * such media are at import.
+ *
+ * The files are the instrumented tests' clips, of which the JVM's extractor knows only the tracks
+ * named here and says that each starts at 0, as Android 10's does.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [29])
+class OldTimesTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var cache: MediaCache
+    private lateinit var importer: MediaImporter
+
+    @Before
+    fun setUp() {
+        cache = MediaCache(folder.newFolder("cache"))
+        val copies = SharedCopies(File(folder.root, "files/shared"))
+        val proxies = Proxies(context, cache)
+        importer = MediaImporter(context, cache, proxies, copies, LastingAccess { true })
+    }
+
+    @Test
+    fun everythingMadeOfACutVideoGoesOnce() {
+        for (clip in listOf("cut", "cut-behind-key")) {
+            val asset = asset(media(clip))
+            val old = files(asset)
+            val version = cache.voiceVersion.value
+
+            restore(asset)
+
+            assertEquals(clip, emptyList<File>(), old.filter { it.exists() })
+            // The preview and the timeline hear of it.
+            assertTrue(cache.voiceVersion.value > version)
+            assertEquals(1, cache.pictureVersion(asset.id))
+
+            // Made again, by this version: they stay from now on.
+            val made = files(asset)
+            restore(asset)
+            assertEquals(clip, made, made.filter { it.exists() })
+        }
+    }
+
+    /** Its picture was right, and what was made of its sound wasn't. */
+    @Test
+    fun everythingMadeOfAVideoWithALateSoundGoes() {
+        val asset = asset(media("late-sound"))
+        val old = files(asset)
+
+        restore(asset)
+
+        assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
+    @Test
+    fun everythingMadeOfACutSoundGoes() {
+        val asset = asset(media("cut", video = false))
+        assertEquals(MediaKind.Audio, asset.kind)
+        val old = files(asset)
+
+        restore(asset)
+
+        assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
+    /** Its edit lists only take off the delay of the B-frames and of the sound's encoder. */
+    @Test
+    fun whatWasMadeOfAnUntouchedVideoStays() {
+        val asset = asset(media("untouched"))
+        val kept = files(asset)
+
+        restore(asset)
+
+        assertEquals(kept, kept.filter { it.exists() })
+        assertEquals(0, cache.pictureVersion(asset.id))
+    }
+
+    /** Android 12 and later followed the edit list, and make no decoded copy. */
+    @Test
+    @Config(sdk = [34])
+    fun nothingGoesWhereTheTimesWereRight() {
+        val media = listOf("cut", "late-sound").map { asset(media(it)) }
+        val kept = media.flatMap(::files)
+
+        restore(*media.toTypedArray())
+
+        assertEquals(kept, kept.filter { it.exists() })
+    }
+
+    @Test
+    fun otherMediasFilesAndUnfinishedOnesStay() {
+        val asset = asset(media("cut"))
+        files(asset)
+        val kept = files(asset(media("untouched"))) + listOf(
+            File(cache.voiceRecorded(asset.id).path + ".raw").write(),
+            File(cache.proxy(asset.id).path + ".part").write(),
+            File(cache.waveform(asset.id).path + ".tmp").write(),
+        )
+
+        restore(asset)
+
+        assertEquals(kept, kept.filter { it.exists() })
+    }
+
+    @Test
+    fun aVideoThatCannotBeReadKeepsItsFilesUntilItCan() {
+        val asset = asset(media("cut"))
+        val old = files(asset)
+        val original = File(Uri.parse(asset.uri).path!!)
+        val away = File(folder.root, "away").also { original.renameTo(it) }
+
+        // The extractor still knows it, so only the edit list can't be read.
+        restore(asset)
+        assertEquals(old, old.filter { it.exists() })
+
+        away.renameTo(original)
+        restore(asset)
+        assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
+    /** A media's id is its content's fingerprint, so an older project may have it already. */
+    @Test
+    fun importingACutVideoAgainTakesItsOldFilesAway() = runBlocking {
+        val uri = media("cut")
+        val old = files(asset(uri))
+
+        importer.import(uri)
+
+        assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
+    /** Up to Android 15 the system's own length counts what was cut off. */
+    @Test
+    @Config(sdk = [29, 34])
+    fun aVideoIsAsLongAsItPlays() {
+        assertEquals(3_000_000, asset(media("untouched")).durationUs)
+        assertEquals(3_000_000, asset(media("late-sound")).durationUs)
+        assertEquals(2_500_000, asset(media("cut")).durationUs)
+        assertEquals(1_800_000, asset(media("cut-behind-key")).durationUs)
+        assertEquals(2_500_000, asset(media("cut", video = false)).durationUs)
+    }
+
+    /** No edit list to go by. */
+    @Test
+    fun anotherFileIsAsLongAsTheSystemSays() {
+        val file = File(folder.root, "other.mp4").apply { writeText("no movie") }
+        assertEquals(3_021_000, asset(known(file, video = true)).durationUs)
+    }
+
+    private fun restore(vararg media: MediaAsset) = runBlocking { importer.restore(media.toList()) }
+
+    /** The clip [name], or a sound with its bytes. */
+    private fun media(name: String, video: Boolean = true): Uri {
+        val file = File(folder.root, if (video) "$name.mp4" else "$name.m4a")
+        javaClass.getResourceAsStream("/$name.mp4")!!.use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        return known(file, video)
+    }
+
+    /** [file], as Android 10 knows it: its tracks, and the length of the longest. */
+    private fun known(file: File, video: Boolean): Uri {
+        val uri = Uri.fromFile(file)
+        val opened = DataSource.toDataSource(file.path)
+        if (video) {
+            val picture = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 180)
+            ShadowMediaExtractor.addTrack(opened, picture, ByteArray(8))
+        }
+        val sound = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 48_000, 1)
+        ShadowMediaExtractor.addTrack(opened, sound, ByteArray(8))
+        val source = DataSource.toDataSource(context, uri)
+        for ((key, value) in mapOf(
+            MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO to if (video) "yes" else null,
+            MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO to "yes",
+            MediaMetadataRetriever.METADATA_KEY_DURATION to "3021",
+            MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH to "320",
+            MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT to "180",
+        )) {
+            value?.let { ShadowMediaMetadataRetriever.addMetadata(source, key, it) }
+        }
+        return uri
+    }
+
+    private fun asset(uri: Uri): MediaAsset = MediaInspector.inspect(context, uri)
+
+    /** Every kind of file the cache holds of [asset], there now. */
+    private fun files(asset: MediaAsset): List<File> {
+        val cleanup = VoiceCleanup(VoiceEngine.RNNoise)
+        val mix = cache.voiceMix(asset.id, cleanup)
+        return listOf(
+            cache.proxy(asset.id),
+            cache.thumbnail(asset.id),
+            cache.filmstripFrame(asset.id, 0),
+            cache.filmstripFrame(asset.id, 3),
+            cache.waveform(asset.id),
+            cache.voiceRecorded(asset.id),
+            cache.voiceCleaned(asset.id, VoiceEngine.RNNoise),
+            mix,
+            cache.voiceWaveform(mix),
+            cache.voiceGated(asset.id, null, 50),
+            cache.reversedSound(ReversedSounds.key(asset, null), 0, 1_000_000),
+            cache.reversedSound(ReversedSounds.key(asset, mix.path), 0, 1_000_000),
+            cache.reversedVideo(asset.id, 0, 1_000_000),
+            cache.decodedSound(asset.id),
+            cache.speech(asset.id),
+            cache.beats(asset.id),
+            cache.stabilize(asset.id),
+            cache.cutout(asset.id),
+        ).onEach { it.write() }
+    }
+
+    private fun File.write(): File = apply {
+        parentFile!!.mkdirs()
+        writeText("made before")
+    }
+}

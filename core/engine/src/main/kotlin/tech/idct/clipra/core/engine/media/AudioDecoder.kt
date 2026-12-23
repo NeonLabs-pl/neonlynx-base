@@ -2,8 +2,11 @@ package tech.idct.clipra.core.engine.media
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.selectTimed
+import tech.idct.clipra.core.engine.render.soundTrack
 import java.nio.ByteOrder
 
 /**
@@ -28,16 +31,12 @@ object AudioDecoder {
     ): Format? {
         val extractor = MediaSources.open(context, source)
         try {
-            val track = (0 until extractor.trackCount).firstOrNull {
-                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
-                    ?.startsWith("audio/") == true
-            } ?: return null
-            extractor.selectTrack(track)
+            val track = extractor.soundTrack() ?: return null
+            // The decoder is fed the extractor's times; everyone else gets the file's (#437).
+            val offset = extractor.selectTimed(context, source, track)
             val trackFormat = extractor.getTrackFormat(track)
-            if (startUs >
-                0
-            ) {
-                extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (startUs > 0) {
+                extractor.seekTo(offset.toExtractor(startUs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
             val codec = MediaCodec.createDecoderByType(
                 trackFormat.getString(MediaFormat.KEY_MIME)!!,
@@ -63,7 +62,7 @@ object AudioDecoder {
                         val input = codec.getInputBuffer(index)!!
                         val size = extractor.readSampleData(input, 0)
                         val time = extractor.sampleTime
-                        if (size < 0 || time > endUs) {
+                        if (size < 0 || offset.toFile(time) > endUs) {
                             val end = MediaCodec.BUFFER_FLAG_END_OF_STREAM
                             codec.queueInputBuffer(index, 0, 0, 0, end)
                             inputDone = true
@@ -85,7 +84,8 @@ object AudioDecoder {
                                 output.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
                             )
                         } else if (index >= 0) {
-                            if (info.size > 0 && info.presentationTimeUs in startUs..endUs) {
+                            val timeUs = offset.toFile(info.presentationTimeUs)
+                            if (info.size > 0 && timeUs in startUs..endUs) {
                                 val output = codec.getOutputBuffer(index)!!
                                 output.position(info.offset)
                                 output.limit(info.offset + info.size)
@@ -93,7 +93,7 @@ object AudioDecoder {
                                 val count = shorts.remaining()
                                 if (buffer.size < count) buffer = ShortArray(count)
                                 shorts.get(buffer, 0, count)
-                                onSamples(buffer, count, format, info.presentationTimeUs)
+                                onSamples(buffer, count, format, timeUs)
                             }
                             codec.releaseOutputBuffer(index, false)
                             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {

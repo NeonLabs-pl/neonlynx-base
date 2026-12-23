@@ -26,50 +26,77 @@ class MediaCache(private val root: File) {
         voiceChanges.update { it + 1 }
     }
 
+    /** What an older Clipra made of a media that has to be made again. */
+    internal enum class Outdated {
+        Nothing,
+
+        /** The pictures of an HDR video, made with another tone mapping (ADR 0009, point 6). */
+        Pictures,
+
+        /** Everything: it was made or is kept by times the file doesn't mean (#437). */
+        Everything,
+    }
+
     /**
-     * Says that [mediaId]'s pictures are made with today's tone mapping of HDR videos (ADR 0009,
-     * point 6): an empty file, which goes when the cache is cleared.
+     * Says that what the cache has of [mediaId] is made as Clipra makes it today: an empty file,
+     * which goes when the cache is cleared.
      */
-    private fun toneMappingNote(mediaId: String): File =
-        File(root, "tone-mapping/$mediaId-v$TONE_MAPPING")
+    private fun renewedNote(mediaId: String): File = File(root, "$NOTES/$mediaId-v$RENEWED")
 
-    /** Whether [renewPictures] has nothing to do for [mediaId]. */
-    internal fun picturesRenewed(mediaId: String): Boolean = toneMappingNote(mediaId).exists()
+    /** Whether [renew] has nothing to do for [mediaId]. */
+    internal fun isRenewed(mediaId: String): Boolean = renewedNote(mediaId).exists()
 
     /**
-     * Notes that [mediaId]'s pictures are made with today's tone mapping, once, and for an [hdr]
-     * video first deletes those an older Clipra made: its proxy, thumbnail, filmstrip and
-     * reversed copies, which are then made again as after a cleared cache. The check, the
-     * deletes and the note are one step: an import and an opening project may ask at once, and
+     * Notes that what the cache has of [mediaId] is made as Clipra makes it today, once, and first
+     * deletes what is [old] of it, which is then made again as after a cleared cache. The check,
+     * the deletes and the note are one step: an import and an opening project may ask at once, and
      * the second must not delete what was made after the first.
      */
-    internal fun renewPictures(mediaId: String, hdr: Boolean) {
+    internal fun renew(mediaId: String, old: Outdated) {
         synchronized(pictureLock) {
-            if (picturesRenewed(mediaId)) return
-            if (hdr && deletePictures(mediaId)) {
+            if (isRenewed(mediaId)) return
+            val files = when (old) {
+                Outdated.Nothing -> emptyList()
+                Outdated.Pictures -> picturesOf(mediaId)
+                Outdated.Everything -> filesOf(mediaId)
+            }
+            if (files.count { it.delete() } > 0) {
                 // Only now: whoever read an old file until here has the number before.
                 pictureDeletes.update { it + (mediaId to pictureVersion(mediaId) + 1) }
                 voiceReady()
             }
-            val note = toneMappingNote(mediaId)
+            val note = renewedNote(mediaId)
             note.parentFile?.mkdirs()
             note.createNewFile()
         }
     }
 
     /**
-     * Deletes the pictures of [mediaId]; false when there were none. The filmstrip's folder
-     * stays, since a frame may be on its way into it, and so does everything that isn't a
+     * The proxy, the thumbnail, the filmstrip and the reversed copies of [mediaId]. Not the
+     * filmstrip's folder, since a frame may be on its way into it, and nothing that isn't a
      * picture, such as the reversed sound beside the reversed copies.
      */
-    private fun deletePictures(mediaId: String): Boolean {
-        val filmstrip = filmstripFrame(mediaId, 0).parentFile?.listFiles().orEmpty()
+    private fun picturesOf(mediaId: String): List<File> {
         val reversed = File(root, REVERSED).listFiles { file ->
             file.name.startsWith("$mediaId-") && file.name.endsWith(".mp4")
         }.orEmpty()
-        val old = listOf(proxy(mediaId), thumbnail(mediaId)) + filmstrip + reversed
-        return old.count { it.delete() } > 0
+        return listOf(proxy(mediaId), thumbnail(mediaId)) + filmstrip(mediaId) + reversed
     }
+
+    /** Every finished file of [mediaId], of whatever kind; one still being written stays. */
+    private fun filesOf(mediaId: String): List<File> {
+        val folders = root.listFiles { file -> file.isDirectory && file.name != NOTES }.orEmpty()
+        return filmstrip(mediaId) + folders.flatMap { folder ->
+            folder.listFiles { file ->
+                val name = file.name
+                (name.startsWith("$mediaId.") || name.startsWith("$mediaId-")) &&
+                    file.extension !in UNFINISHED
+            }.orEmpty().toList()
+        }
+    }
+
+    private fun filmstrip(mediaId: String): List<File> =
+        filmstripFrame(mediaId, 0).parentFile?.listFiles().orEmpty().toList()
 
     private val pictureLock = Any()
     private val pictureDeletes = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -78,9 +105,10 @@ class MediaCache(private val root: File) {
     val pictureVersions: StateFlow<Map<String, Int>> = pictureDeletes.asStateFlow()
 
     /**
-     * How often the pictures of [mediaId] were deleted because an older Clipra had made them.
-     * Who keeps a picture in memory asks for it before reading the file and keeps it by this
-     * number too; who makes one reads it before opening the source, for [keepPicture].
+     * How often the pictures of [mediaId], or all its files, were deleted because an older Clipra
+     * had made them. Who keeps a picture or a waveform in memory asks for it before reading the
+     * file and keeps it by this number too; who makes a picture reads it before opening the
+     * source, for [keepPicture].
      */
     fun pictureVersion(mediaId: String): Int = pictureVersions.value[mediaId] ?: 0
 
@@ -177,11 +205,16 @@ class MediaCache(private val root: File) {
     companion object {
         const val FILMSTRIP_STEP_US = 1_000_000L
         private const val REVERSED = "reversed"
+        private const val NOTES = "renewed"
 
         /**
-         * The version of the tone mapping (`ToneMapping`) the pictures of HDR videos are made
-         * with. A new one makes them again, once, for every HDR video whose original is there.
+         * The version of what the notes stand for: the tone mapping (`ToneMapping`) of HDR videos'
+         * pictures, and the times all files are kept by (`TrackOffset`). A new one has each media
+         * whose original is there looked at again, once.
          */
-        private const val TONE_MAPPING = 1
+        private const val RENEWED = 1
+
+        /** The extensions of files that are still being written. */
+        private val UNFINISHED = setOf("part", "tmp", "raw", "canvas", "none")
     }
 }
