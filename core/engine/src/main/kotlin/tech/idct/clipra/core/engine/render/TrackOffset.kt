@@ -53,21 +53,35 @@ internal fun MediaExtractor.selectTimed(
 }
 
 /**
- * Whether Clipra 1.1 and before kept what it made of [source] by wrong times here: by Android 10's
- * where they aren't the file's, and below Android 12 its decoded sound without the time before a
- * late start. An encoder's delay (21 ms for AAC at 48 kHz) is no reason to make everything again.
+ * Whether Clipra 1.1 and before kept what it made of [source] by wrong times here. On every version:
+ * from Android 11 on, the reversed copy of a video cut without encoding froze at its end, and the
+ * decoder took what the edit lists cut off the sound from wherever it read (#441). Below Android 12
+ * also: by Android 10's times where they aren't the file's, and its decoded sound without all of the
+ * time before a late start. An encoder's delay (21 ms for AAC at 48 kHz) is no reason to make
+ * everything again.
  */
 internal fun MediaExtractor.hadWrongTimes(context: Context, source: String): Boolean {
+    // First: it throws when the file can't be read, which keeps the media's files until it can.
+    if ((EditLists.of(context, source)?.pictureUs ?: 0) < -ROUNDING_US) return true
+    val sound = soundTrack()
+    if (sound != null && getTrackFormat(sound).cutUs() > SOUND_OFF_US) return true
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return false
     videoTrack()?.let { track ->
         val offset = selectTimed(context, source, track)
         unselectTrack(track)
         if (abs(offset.toFile(0)) > ROUNDING_US) return true
     }
-    val track = soundTrack() ?: return false
+    val track = sound ?: return false
     val offset = selectTimed(context, source, track)
-    return maxOf(abs(offset.toFile(0)), offset.toFile(sampleTime)) > SOUND_OFF_US
+    val lateUs = maxOf(offset.toFile(sampleTime), EditLists.of(context, source)?.soundFromUs ?: 0)
+    return maxOf(abs(offset.toFile(0)), lateUs) > SOUND_OFF_US
 }
+
+/** The longer of what a sound's format says to cut off its start and off its end. */
+private fun MediaFormat.cutUs(): Long = maxOf(
+    getInteger(MediaFormat.KEY_ENCODER_DELAY, 0),
+    getInteger(MediaFormat.KEY_ENCODER_PADDING, 0),
+) * 1_000_000L / getInteger(MediaFormat.KEY_SAMPLE_RATE)
 
 /** Two roundings of one time to microseconds can differ by one; no frame is this short. */
 private const val ROUNDING_US = 100L

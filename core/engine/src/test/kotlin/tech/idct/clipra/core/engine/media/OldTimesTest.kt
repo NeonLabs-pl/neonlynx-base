@@ -26,13 +26,15 @@ import tech.idct.clipra.core.model.VoiceEngine
 import java.io.File
 
 /**
- * What an older Clipra made on Android 10 of media whose edit list its extractor ignores (#437):
- * all of it was made or is kept by times the file doesn't mean, so it goes once, when a project
- * opens or the media is imported again, and is made again as after a cleared cache. And how long
- * such media are at import.
+ * What an older Clipra made on Android 10 of media whose edit list its extractor ignores (#437),
+ * and on any version of media whose edit lists cut off their sound (#441) or the start of their
+ * picture: all of it was made or is kept by times the file doesn't mean, so it goes once, when a
+ * project opens or the media is imported again, and is made again as after a cleared cache. And how
+ * long such media are at import.
  *
  * The files are the instrumented tests' clips, of which the JVM's extractor knows only the tracks
- * named here and says that each starts at 0, as Android 10's does.
+ * named here and says that each starts at 0, as Android 10's does. The sound has the encoder's
+ * delay that the real one reports.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [29])
@@ -95,8 +97,37 @@ class OldTimesTest {
         assertEquals(emptyList<File>(), old.filter { it.exists() })
     }
 
+    /** The decoder took that much from wherever it started to read. */
+    @Test
+    @Config(sdk = [29, 30, 31, 34])
+    fun everythingMadeOfASoundWithACutStartGoes() {
+        assertAllGoes(media("untouched", video = false, delay = 25_024))
+    }
+
+    /** The decoder held that much back, so all of it got times that were late. */
+    @Test
+    @Config(sdk = [29, 30, 31, 34])
+    fun everythingMadeOfASoundWithACutEndGoes() {
+        assertAllGoes(media("untouched", video = false, padding = 43_200))
+    }
+
+    /** Its reversed copies froze at their end from Android 11 on. */
+    @Test
+    @Config(sdk = [29, 30, 31, 34])
+    fun everythingMadeOfACutVideoWithoutSoundGoes() {
+        assertAllGoes(media("cut", sound = false))
+    }
+
+    /** Its decoded copy began with too little silence, below Android 12. */
+    @Test
+    @Config(sdk = [29, 30])
+    fun everythingMadeOfAVideoWithALateAndCutSoundGoes() {
+        assertAllGoes(media("late-cut-sound"))
+    }
+
     /** Its edit lists only take off the delay of the B-frames and of the sound's encoder. */
     @Test
+    @Config(sdk = [29, 30, 31, 34])
     fun whatWasMadeOfAnUntouchedVideoStays() {
         val asset = asset(media("untouched"))
         val kept = files(asset)
@@ -111,7 +142,7 @@ class OldTimesTest {
     @Test
     @Config(sdk = [34])
     fun nothingGoesWhereTheTimesWereRight() {
-        val media = listOf("cut", "late-sound").map { asset(media(it)) }
+        val media = listOf("late-sound", "late-cut-sound").map { asset(media(it)) }
         val kept = media.flatMap(::files)
 
         restore(*media.toTypedArray())
@@ -181,29 +212,54 @@ class OldTimesTest {
 
     private fun restore(vararg media: MediaAsset) = runBlocking { importer.restore(media.toList()) }
 
+    private fun assertAllGoes(uri: Uri) {
+        val asset = asset(uri)
+        val old = files(asset)
+
+        restore(asset)
+
+        assertEquals(emptyList<File>(), old.filter { it.exists() })
+    }
+
     /** The clip [name], or a sound with its bytes. */
-    private fun media(name: String, video: Boolean = true): Uri {
+    private fun media(
+        name: String,
+        video: Boolean = true,
+        sound: Boolean = true,
+        delay: Int? = DELAYS[name],
+        padding: Int? = null,
+    ): Uri {
         val file = File(folder.root, if (video) "$name.mp4" else "$name.m4a")
         javaClass.getResourceAsStream("/$name.mp4")!!.use { input ->
             file.outputStream().use { input.copyTo(it) }
         }
-        return known(file, video)
+        return known(file, video, sound, delay, padding)
     }
 
     /** [file], as Android 10 knows it: its tracks, and the length of the longest. */
-    private fun known(file: File, video: Boolean): Uri {
+    private fun known(
+        file: File,
+        video: Boolean,
+        sound: Boolean = true,
+        delay: Int? = null,
+        padding: Int? = null,
+    ): Uri {
         val uri = Uri.fromFile(file)
         val opened = DataSource.toDataSource(file.path)
         if (video) {
             val picture = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 180)
             ShadowMediaExtractor.addTrack(opened, picture, ByteArray(8))
         }
-        val sound = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 48_000, 1)
-        ShadowMediaExtractor.addTrack(opened, sound, ByteArray(8))
+        if (sound) {
+            val track = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 48_000, 1)
+            delay?.let { track.setInteger(MediaFormat.KEY_ENCODER_DELAY, it) }
+            padding?.let { track.setInteger(MediaFormat.KEY_ENCODER_PADDING, it) }
+            ShadowMediaExtractor.addTrack(opened, track, ByteArray(8))
+        }
         val source = DataSource.toDataSource(context, uri)
         for ((key, value) in mapOf(
             MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO to if (video) "yes" else null,
-            MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO to "yes",
+            MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO to if (sound) "yes" else null,
             MediaMetadataRetriever.METADATA_KEY_DURATION to "3021",
             MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH to "320",
             MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT to "180",
@@ -244,5 +300,10 @@ class OldTimesTest {
     private fun File.write(): File = apply {
         parentFile!!.mkdirs()
         writeText("made before")
+    }
+
+    private companion object {
+        /** The encoder's delay Android's extractor reports of a clip's sound, in samples. */
+        val DELAYS = mapOf("untouched" to 1_024, "cut" to 25_024, "cut-behind-key" to 58_624)
     }
 }

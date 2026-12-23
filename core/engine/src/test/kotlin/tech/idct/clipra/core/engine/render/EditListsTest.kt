@@ -47,6 +47,14 @@ class EditListsTest {
         assertSays(clip("late-sound"), pictureUs = 0, soundUs = 378_666, lengthUs = 3_000_000)
     }
 
+    /** Where Media3 starts a sound: after its empty edit, whatever is cut off it (#441). */
+    @Test
+    fun aSoundIsSilentForItsEmptyEdit() {
+        assertEquals(378_666L, read(clip("late-sound"))!!.soundFromUs)
+        assertEquals(400_000L, read(clip("late-cut-sound"))!!.soundFromUs)
+        assertEquals(0L, read(clip("cut"))!!.soundFromUs)
+    }
+
     /** The empty edit counts in the movie's scale (600), everything else in the track's. */
     @Test
     fun aLatePictureStartsAfterItsEmptyEdit() {

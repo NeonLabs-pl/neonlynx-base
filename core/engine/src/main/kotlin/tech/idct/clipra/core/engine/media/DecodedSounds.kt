@@ -27,6 +27,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.selectTimed
 import tech.idct.clipra.core.engine.render.soundMime
@@ -200,7 +201,13 @@ class DecodedSounds @Inject constructor(
         MediaSources.read(context, source) {
             val track = soundTrack() ?: return@read 0
             val offset = selectTimed(context, source, track)
-            offset.toFile(sampleTime).coerceIn(0, asset.durationUs)
+            var us = offset.toFile(sampleTime)
+            // Media3 starts with the piece the edit starts in, not with the track's first.
+            val from = EditLists.of(context, source)?.soundFromUs ?: us
+            while (advance() && offset.toFile(sampleTime) <= from + 1) {
+                us = offset.toFile(sampleTime)
+            }
+            us.coerceIn(0, asset.durationUs)
         }
 
     /**
