@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -47,6 +49,7 @@ import tech.idct.clipra.core.designsystem.component.PrimaryButton
 import tech.idct.clipra.core.designsystem.component.ScreenHeader
 import tech.idct.clipra.core.designsystem.component.Segment
 import tech.idct.clipra.core.designsystem.component.SegmentedControl
+import tech.idct.clipra.core.designsystem.component.ShrinkToFit
 import tech.idct.clipra.core.designsystem.icon.ClipraIcons
 import tech.idct.clipra.core.designsystem.theme.ClipraDimens
 import tech.idct.clipra.core.model.AspectRatio
@@ -246,7 +249,9 @@ private fun LayoutRow(selected: Layout, onSelect: (Layout) -> Unit) {
                     .selectable(selected = isSelected, role = Role.RadioButton, onClick = {
                         onSelect(layout)
                     })
-                    .testTag("layout:${layout.name}"),
+                    .testTag("layout:${layout.name}")
+                    // Keeps the label, and with a large font the picture, off the border (#424).
+                    .padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
             ) {
@@ -257,10 +262,14 @@ private fun LayoutRow(selected: Layout, onSelect: (Layout) -> Unit) {
                     height = 28.dp,
                     cell = if (isSelected) colors.accent else colors.textSecondaryAlt,
                 )
-                Text(
+                val label = ClipraTheme.typography.toolLabel
+                // Five cells to a row: a long name shrinks rather than breaking a word (#424).
+                BasicText(
                     text = stringResource(layout.labelRes()),
-                    style = ClipraTheme.typography.toolLabel,
-                    color = colors.textPrimary,
+                    style = label.copy(color = colors.textPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    autoSize = ShrinkToFit(max = label.fontSize, min = 8.dp),
                 )
             }
         }
