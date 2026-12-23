@@ -161,9 +161,12 @@ class OldTimesTest {
         assertEquals(emptyList<File>(), old.filter { it.exists() })
     }
 
+    /** Up to Android 15 the system's own length counts what was cut off. */
     @Test
+    @Config(sdk = [29, 34])
     fun aVideoIsAsLongAsItPlays() {
         assertEquals(3_000_000, asset(media("untouched")).durationUs)
+        assertEquals(3_000_000, asset(media("late-sound")).durationUs)
         assertEquals(2_500_000, asset(media("cut")).durationUs)
         assertEquals(1_800_000, asset(media("cut-behind-key")).durationUs)
         assertEquals(2_500_000, asset(media("cut", video = false)).durationUs)
@@ -174,13 +177,6 @@ class OldTimesTest {
     fun anotherFileIsAsLongAsTheSystemSays() {
         val file = File(folder.root, "other.mp4").apply { writeText("no movie") }
         assertEquals(3_021_000, asset(known(file, video = true)).durationUs)
-    }
-
-    /** From Android 11 the system's own length is the edit list's. */
-    @Test
-    @Config(sdk = [30])
-    fun laterVersionsLengthIsTheSystems() {
-        assertEquals(3_021_000, asset(media("cut")).durationUs)
     }
 
     private fun restore(vararg media: MediaAsset) = runBlocking { importer.restore(media.toList()) }

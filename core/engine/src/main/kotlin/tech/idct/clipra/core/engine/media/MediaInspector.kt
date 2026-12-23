@@ -170,11 +170,12 @@ object MediaInspector {
         }
 
     /**
-     * How long [uri] plays by its edit lists, on Android 10, whose retriever counts what was cut
-     * off too (#437); rounded as later retrievers do. Null when the retriever is right.
+     * How long [uri] plays by its edit lists (#437), rounded as the retriever does. Before Android
+     * 16 that one counts what was cut off too, though from Android 11 on it gives the frames their
+     * right times. Null where the retriever is right.
      */
     private fun editedMs(context: Context, uri: Uri): Long? {
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.Q) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) return null
         val lengthUs = EditLists.of(context, uri.toString())?.lengthUs ?: 0
         return if (lengthUs > 0) (lengthUs + 500) / 1_000 else null
     }
