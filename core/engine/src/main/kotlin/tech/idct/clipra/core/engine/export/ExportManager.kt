@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import tech.idct.clipra.core.engine.media.Cutouts
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.Stabilizer
@@ -59,6 +60,8 @@ sealed interface ExportState {
         val framesDone: Int get() = (framesTotal * progress).roundToInt()
     }
 
+    /** The Saved screen's saved state holds it (#433): a new property needs a default. */
+    @Serializable
     data class Done(
         val projectId: String,
         val uri: String,

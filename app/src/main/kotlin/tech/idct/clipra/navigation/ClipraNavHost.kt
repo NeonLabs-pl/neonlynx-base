@@ -322,17 +322,16 @@ internal fun homeActions(navController: NavController): HomeActions = HomeAction
  * screen opens only for an export there is to show, as [state] says.
  *
  * - With none ([ExportState.Idle]: the video was seen already, or Android ended Clipra since),
- *   the app stays where it is. The progress screen has nothing to show then.
- * - There is never a second export screen: closing a Saved screen dismisses the export, which
- *   would leave one below it with nothing. An open Saved screen comes to the front instead, and
- *   a new progress screen takes the place of an open one.
+ *   an open Saved screen comes to the front. Without one the app stays where it is: the
+ *   progress screen has nothing to show then.
+ * - A new progress screen takes the place of an open one. A Saved screen stays below it with its
+ *   own video, which the export's state no longer holds.
  */
 internal fun NavController.openExport(state: ExportState) {
-    if (state == ExportState.Idle) return
-    // Both checks are needed: popBackStack returns false when Saved is in front already.
-    val savedOpen = currentDestination?.hasRoute<ExportDoneRoute>() == true ||
+    if (state == ExportState.Idle) {
         popBackStack<ExportDoneRoute>(inclusive = false)
-    if (savedOpen) return
+        return
+    }
     navigate(ExportProgressRoute()) { popUpTo<ExportProgressRoute> { inclusive = true } }
 }
 

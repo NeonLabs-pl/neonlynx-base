@@ -77,24 +77,30 @@ class OpenExportTest {
     }
 
     @Test
-    fun theSavedScreenInFrontStays() {
+    fun anExportWaitingOpensOverTheSavedScreen() {
         navigation.navigate(ExportDoneRoute)
         val saved = entry().id
 
-        navigation.openExport(done)
+        for (state in listOf(running, failed, done)) {
+            navigation.openExport(state)
 
-        assertEquals(saved, entry().id)
-        navigation.popBackStack()
-        assertInTheEditor()
+            progressScreen()
+            navigation.popBackStack()
+            assertEquals(saved, entry().id)
+        }
     }
 
     @Test
-    fun theSavedScreenUnderClipraProComesToTheFront() {
+    fun withNoExportTheSavedScreenComesToTheFront() {
         navigation.navigate(ExportDoneRoute)
         val saved = entry().id
+
+        navigation.openExport(ExportState.Idle)
+
+        assertEquals(saved, entry().id)
         navigation.navigate(ProRoute)
 
-        navigation.openExport(done)
+        navigation.openExport(ExportState.Idle)
 
         assertEquals(saved, entry().id)
         navigation.popBackStack()

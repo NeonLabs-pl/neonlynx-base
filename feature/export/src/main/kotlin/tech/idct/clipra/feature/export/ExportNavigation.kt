@@ -13,9 +13,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.serialization.saved
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
@@ -39,7 +41,7 @@ import javax.inject.Inject
 @Serializable
 data class ExportRoute(val projectId: String? = null, val playheadUs: Long = 0)
 
-/** The running export; [projectId] starts one, null shows the one in progress. */
+/** The running export; [projectId] starts an export once, null shows the one in progress. */
 @Serializable
 data class ExportProgressRoute(val projectId: String? = null)
 
@@ -135,6 +137,10 @@ private fun ExportProgressRoute(
     actions: ExportActions,
     viewModel: ExportProgressViewModel = hiltViewModel(),
 ) {
+    if (viewModel.gone) {
+        LaunchedEffect(Unit) { actions.onBack() }
+        return
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val startAd by viewModel.startAd.collectAsStateWithLifecycle()
     val finishAd by viewModel.finishAd.collectAsStateWithLifecycle()
@@ -158,6 +164,7 @@ private fun ExportProgressRoute(
     }
     LifecycleResumeEffect(Unit) {
         viewModel.setVisible(true)
+        if (viewModel.shownElsewhere) actions.onBack()
         onPauseOrDispose { viewModel.setVisible(false) }
     }
     ReadableWidth {
@@ -177,14 +184,23 @@ private fun ExportProgressRoute(
 }
 
 @HiltViewModel
-class SavedViewModel @Inject constructor(private val exports: ExportManager, proStore: ProStore) :
-    ViewModel() {
-    val state: StateFlow<ExportState> = exports.state
+class SavedViewModel @Inject constructor(
+    exports: ExportManager,
+    proStore: ProStore,
+    savedState: SavedStateHandle,
+) : ViewModel() {
+    /** The finished export this screen opened for; null from the screen index. */
+    val saved: ExportState.Done? by savedState.saved(key = "saved") {
+        exports.state.value as? ExportState.Done
+    }
     val pro: Flow<Boolean> = proStore.isPro
     val proPrice: StateFlow<String?> = proStore.price
 
-    /** The finished export has been seen; the next one starts fresh. */
-    override fun onCleared() = exports.dismiss()
+    init {
+        // Seen now, so a tap on the notification does not open it again. Another export, from
+        // another task of Clipra's, stays: nobody has seen that one.
+        if (exports.state.value == saved) exports.dismiss()
+    }
 }
 
 @Composable
@@ -193,10 +209,9 @@ private fun SavedRoute(
     actions: ExportActions,
     viewModel: SavedViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
     val pro by viewModel.pro.collectAsStateWithLifecycle(initialValue = true)
     val proPrice by viewModel.proPrice.collectAsStateWithLifecycle()
-    val saved = state as? ExportState.Done
+    val saved = viewModel.saved
     if (saved == null) {
         // Opened from the screen index without an export.
         screen(ExportBoards.exportDone)
