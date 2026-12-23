@@ -12,6 +12,7 @@ import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
+import tech.idct.clipra.core.model.HdrSignal
 
 /**
  * Decodes one video file into an external GL texture, frame by frame on demand. [frameAt] moves
@@ -45,6 +46,9 @@ internal class VideoFrameSource(
 
     val width: Int
     val height: Int
+
+    /** What the file's signal means when it is HDR (ADR 0009); null for SDR. */
+    val hdr: HdrSignal?
 
     /** The media time of the frame [textureId] shows. */
     val frameTimeUs: Long get() = mirrorUs?.let { it - shownTimeUs } ?: shownTimeUs
@@ -115,6 +119,7 @@ internal class VideoFrameSource(
         val rawHeight = format.getInteger(MediaFormat.KEY_HEIGHT)
         width = if (rotation % 180 == 0) rawWidth else rawHeight
         height = if (rotation % 180 == 0) rawHeight else rawWidth
+        hdr = format.hdrSignal()
         codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
         codec.configure(format, surface, null, 0)
         // The decoder thread starts the codec at the first seek. From here on it owns the

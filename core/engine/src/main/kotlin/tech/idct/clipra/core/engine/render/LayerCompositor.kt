@@ -99,7 +99,7 @@ private class LayerCompositorProgram(
     private val bitmapTextures = HashMap<String, Int>()
     private val drawnSizes = HashMap<String, Pair<Int, Int>>()
 
-    private val externalProgram = GlProgram(Shaders.VERTEX, Shaders.CLIP_EXTERNAL)
+    private val frameDrawer = VideoFrameDrawer()
     private val bitmapProgram = GlProgram(Shaders.VERTEX, Shaders.CLIP_2D)
     private val blendProgram = GlProgram(Shaders.VERTEX, Shaders.BLEND)
     private val copyProgram = GlProgram(Shaders.VERTEX, Shaders.COPY)
@@ -227,6 +227,7 @@ private class LayerCompositorProgram(
         reversedSources.clear()
         frameCopies.values.forEach { it.target.delete() }
         frameCopies.clear()
+        frameDrawer.release()
         bitmapTextures.values.forEach { GlUtil.deleteTexture(it) }
         bitmapTextures.clear()
         (canvas + clipTarget).filterNotNull().forEach { it.delete() }
@@ -239,7 +240,6 @@ private class LayerCompositorProgram(
         lutTextures.values.forEach { GlUtil.deleteTexture(it.id) }
         lutTextures.clear()
         val programs = listOf(
-            externalProgram,
             bitmapProgram,
             blendProgram,
             copyProgram,
@@ -379,8 +379,7 @@ private class LayerCompositorProgram(
             position[i * 4 + 1] = 1 - corner.y / small.height * 2
             position[i * 4 + 3] = 1f
         }
-        val program = if (prepared.frame.external) externalProgram else bitmapProgram
-        drawSource(program, prepared.frame, 1f, position, prepared.unit)
+        drawSource(prepared.frame, 1f, position, prepared.unit)
         val deviation = FILL_BLUR * minOf(small.width, small.height)
         blur(targets[0], targets[1], deviation / 4 / small.width, 0f)
         blur(targets[1], targets[0], 0f, deviation / 4 / small.height)
@@ -404,9 +403,9 @@ private class LayerCompositorProgram(
             x0, y1, 0f, 1f,
             x1, y1, 0f, 1f,
         )
-        val blurred = ClipFrame(first.texture, identity, first.width, first.height, false)
+        val blurred = ClipFrame(first.texture, identity, first.width, first.height)
         inCell(cell) {
-            drawSource(bitmapProgram, blurred, opacity, area, FULL_UNIT)
+            drawSource(blurred, opacity, area, FULL_UNIT)
         }
         GLES20.glDisable(GLES20.GL_BLEND)
     }
@@ -418,9 +417,8 @@ private class LayerCompositorProgram(
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (prepared == null) return
-        val program = if (prepared.frame.external) externalProgram else bitmapProgram
         inCell(prepared.cell) {
-            drawSource(program, prepared.frame, prepared.opacity, prepared.position, prepared.unit)
+            drawSource(prepared.frame, prepared.opacity, prepared.position, prepared.unit)
         }
     }
 
@@ -454,15 +452,8 @@ private class LayerCompositorProgram(
                 GLES20.GL_ONE,
                 GLES20.GL_ONE_MINUS_SRC_ALPHA,
             )
-            val program = if (prepared.frame.external) externalProgram else bitmapProgram
             inCell(prepared.cell) {
-                drawSource(
-                    program,
-                    prepared.frame,
-                    prepared.opacity,
-                    prepared.position,
-                    prepared.unit,
-                )
+                drawSource(prepared.frame, prepared.opacity, prepared.position, prepared.unit)
             }
             GLES20.glDisable(GLES20.GL_BLEND)
             return
@@ -493,7 +484,7 @@ private class LayerCompositorProgram(
         val below = canvas[current]!!
         val mask = live?.mask(clip.id) ?: clip.maskAt(timeUs)
         val adjusted = filtered(
-            ClipFrame(below.texture, identity, below.width, below.height, false),
+            ClipFrame(below.texture, identity, below.width, below.height),
             filters,
             mask,
             timeUs,
@@ -508,7 +499,7 @@ private class LayerCompositorProgram(
             GLES20.GL_ONE_MINUS_SRC_ALPHA,
         )
         inCell(clip.cell) {
-            drawSource(bitmapProgram, adjusted, opacity, FULL_FRAME, FULL_UNIT)
+            drawSource(adjusted, opacity, FULL_FRAME, FULL_UNIT)
         }
         GLES20.glDisable(GLES20.GL_BLEND)
     }
@@ -655,17 +646,16 @@ private class LayerCompositorProgram(
         focus(targets[0])
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        val source = if (frame.external) externalProgram else bitmapProgram
         if (steady == null) {
-            drawSource(source, frame, 1f, FULL_FRAME, FULL_UNIT)
+            drawSource(frame, 1f, FULL_FRAME, FULL_UNIT)
         } else {
             // Read the frame through the correction: the texture's own matrix after it.
             val matrix = FloatArray(16)
             Matrix.multiplyMM(matrix, 0, frame.textureMatrix, 0, steady, 0)
-            source.use()
-            source.setSamplerTexIdUniform("uTex", frame.texture, 0)
-            source.setFloatUniform("uOpacity", 1f)
-            drawQuad(source, FULL_FRAME, FULL_UNIT, matrix)
+            bitmapProgram.use()
+            bitmapProgram.setSamplerTexIdUniform("uTex", frame.texture, 0)
+            bitmapProgram.setFloatUniform("uOpacity", 1f)
+            drawQuad(bitmapProgram, FULL_FRAME, FULL_UNIT, matrix)
         }
         if (grading != null) {
             focus(targets[1])
@@ -743,7 +733,7 @@ private class LayerCompositorProgram(
             current = next
         }
         val result = targets[current]
-        return ClipFrame(result.texture, identity, width, height, external = false)
+        return ClipFrame(result.texture, identity, width, height)
     }
 
     /**
@@ -1034,16 +1024,15 @@ private class LayerCompositorProgram(
     }
 
     private fun drawSource(
-        program: GlProgram,
         frame: ClipFrame,
         opacity: Float,
         position: FloatArray,
         unit: FloatArray,
     ) {
-        program.use()
-        program.setSamplerTexIdUniform("uTex", frame.texture, 0)
-        program.setFloatUniform("uOpacity", opacity)
-        drawQuad(program, position, unit, frame.textureMatrix)
+        bitmapProgram.use()
+        bitmapProgram.setSamplerTexIdUniform("uTex", frame.texture, 0)
+        bitmapProgram.setFloatUniform("uOpacity", opacity)
+        drawQuad(bitmapProgram, position, unit, frame.textureMatrix)
     }
 
     private fun drawQuad(
@@ -1107,9 +1096,7 @@ private class LayerCompositorProgram(
         }
         if (copy.frames != video.shownFrames) {
             GlUtil.focusFramebufferUsingCurrentContext(copy.target.fbo, width, height)
-            GLES20.glDisable(GLES20.GL_BLEND)
-            val frame = ClipFrame(video.textureId, video.textureMatrix, width, height, true)
-            drawSource(externalProgram, frame, 1f, FULL_FRAME, FULL_UNIT)
+            frameDrawer.draw(video)
             copy.frames = video.shownFrames
         }
         // The copy is made, so the decoder's next frame can be on its way meanwhile (#243).
@@ -1119,7 +1106,6 @@ private class LayerCompositorProgram(
             identity,
             video.width,
             video.height,
-            false,
             video.frameTimeUs,
         )
     }
@@ -1144,7 +1130,6 @@ private class LayerCompositorProgram(
             identity,
             video.width,
             video.height,
-            false,
             video.frameTimeUs,
         )
     }
@@ -1154,7 +1139,7 @@ private class LayerCompositorProgram(
 
     private fun imageFrame(clip: RenderClip, bitmap: Bitmap): ClipFrame {
         val texture = bitmapTextures.getOrPut(clip.id) { upload(bitmap) }
-        return ClipFrame(texture, flipY, bitmap.width, bitmap.height, false)
+        return ClipFrame(texture, flipY, bitmap.width, bitmap.height)
     }
 
     /** Draws the picture once, when it first shows, and keeps only its texture. */
@@ -1166,7 +1151,7 @@ private class LayerCompositorProgram(
             bitmap.recycle()
         }
         val (width, height) = drawnSizes.getValue(clip.id)
-        return ClipFrame(bitmapTextures.getValue(clip.id), flipY, width, height, false)
+        return ClipFrame(bitmapTextures.getValue(clip.id), flipY, width, height)
     }
 
     private fun upload(bitmap: Bitmap): Int = GlUtil.generateTexture().also { id ->
@@ -1238,7 +1223,6 @@ private class LayerCompositorProgram(
         val textureMatrix: FloatArray,
         val width: Int,
         val height: Int,
-        val external: Boolean,
         /** For a video, the media time of the frame shown; null for pictures. */
         val mediaUs: Long? = null,
     )
