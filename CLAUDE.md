@@ -63,7 +63,8 @@ The decisions behind this stack are recorded in `docs/adr/`:
 - [0005](docs/adr/0005-min-sdk.md) Android 10+;
 - [0006](docs/adr/0006-license-policy.md) license policy;
 - [0007](docs/adr/0007-offline-translation.md) offline translation;
-- [0008](docs/adr/0008-project-files.md) project files.
+- [0008](docs/adr/0008-project-files.md) project files;
+- [0009](docs/adr/0009-hdr-to-sdr.md) HDR videos.
 
 Follow them. A change to one of them comes with a new ADR that supersedes it. The spike reports are in `docs/spikes/`.
 
