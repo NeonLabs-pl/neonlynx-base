@@ -18,8 +18,9 @@ a proxy.
 Every frame of the first three is one grey of its own, far from its neighbours' greys, so a picture
 says whether it is the right frame.
 
-And golden/edits/{untouched,cut,cut-behind-key,late-sound}.mp4: the same greys in SDR, with B-frames,
-and a beep that starts with frame 45 and lasts half a second. The sound is AAC.
+And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound}.mp4: the
+same greys in SDR, with B-frames, and a beep that starts with frame 45 and lasts half a second. The
+sound is AAC.
 
 - untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
   B-frames and of the AAC encoder.
@@ -27,6 +28,9 @@ and a beep that starts with frame 45 and lasts half a second. The sound is AAC.
 - cut-behind-key.mp4: all of its frames, with edit lists that start at 1.2 s, behind the second key
   frame, as an editor writes them that copies the file whole.
 - late-sound.mp4: the sound starts 0.38 s after the picture, the beep still with frame 45.
+- cut-both-ends.mp4: untouched's samples, with edit lists from 0.5 to 2.1 s (#441).
+- late-cut-sound.mp4: untouched's samples, its sound starting 0.4 s after the picture and from its
+  0.5 s on, so the beep comes at 1.4 s (#441).
 
 Needs ffmpeg with libx264 on the PATH.
 """
@@ -62,8 +66,9 @@ def beep(start, seconds):
     return ["-f", "lavfi", "-i", f"{source},volume=8:enable='{on}',volume=0:enable='not({on})'"]
 
 
-def start_later(source, target, seconds):
-    """Copies a file whose tracks have one edit each, starting them [seconds] later."""
+def start_later(source, target, seconds, end=None):
+    """Copies a file whose tracks have one edit each, starting them [seconds] later and, with [end],
+    ending them that many seconds after the old start."""
     data = bytearray(open(source, "rb").read())
 
     def box(name, start=0):
@@ -76,10 +81,38 @@ def start_later(source, target, seconds):
         scale = struct.unpack_from(">I", data, box(b"mdhd", track) + 12)[0]
         edit = box(b"elst", track) + 8
         length, start = struct.unpack_from(">Ii", data, edit)
-        length -= round(seconds * movie_scale)
+        if end is None:
+            length -= round(seconds * movie_scale)
+        else:
+            length = round((end - seconds) * movie_scale)
         struct.pack_into(">Ii", data, edit, length, start + round(seconds * scale))
         struct.pack_into(">I", data, box(b"tkhd", track) + 20, length)
         struct.pack_into(">I", data, box(b"mvhd") + 16, length)
+    with open(target, "wb") as out:
+        out.write(data)
+
+
+def delay_sound(source, target, seconds, tick):
+    """Copies a file whose second and last track is the sound, with one edit, playing that from
+    [tick] of the track on, [seconds] after the file's start. The edit list grows by an entry;
+    ffmpeg writes `moov` last, so no sample moves."""
+    data = bytearray(open(source, "rb").read())
+    moov = data.index(b"moov")
+    movie_scale = struct.unpack_from(">I", data, data.index(b"mvhd", moov) + 16)[0]
+    track = data.rindex(b"trak")
+    tkhd, edts, elst, mdhd = (data.index(n, track) for n in (b"tkhd", b"edts", b"elst", b"mdhd"))
+    scale = struct.unpack_from(">I", data, mdhd + 16)[0]
+    length, start = struct.unpack_from(">Ii", data, elst + 12)
+    empty = round(seconds * movie_scale)
+    length -= round((tick - start) * movie_scale / scale)
+    struct.pack_into(">I", data, tkhd + 24, empty + length)
+    struct.pack_into(">Ii", data, elst + 12, length, tick)
+    struct.pack_into(">I", data, elst + 8, 2)
+    # A box's size is in the four bytes before its name.
+    for name in (moov, track, edts, elst):
+        struct.pack_into(">I", data, name - 4, struct.unpack_from(">I", data, name - 4)[0] + 12)
+    # The empty edit: its length, no media time, normal speed.
+    data[elst + 12:elst + 12] = struct.pack(">IiI", empty, -1, 1 << 16)
     with open(target, "wb") as out:
         out.write(data)
 
@@ -107,6 +140,8 @@ def edits():
         ffmpeg("-f", "lavfi", "-i", source, *beep(1.5, SECONDS), *b_frames, whole)
         ffmpeg("-ss", "0.5", "-i", whole, "-c", "copy", path("cut.mp4"))
         start_later(whole, path("cut-behind-key.mp4"), 1.2)
+        start_later(whole, path("cut-both-ends.mp4"), 0.5, end=2.1)
+        delay_sound(whole, path("late-cut-sound.mp4"), 0.4, 25_024)
         ffmpeg(*beep(1.1, 2.6), "-c:a", "aac", "-b:a", "64k", sound)
         ffmpeg(
             "-itsoffset", "0.4", "-i", sound, "-i", whole, "-map", "1:v", "-map", "0:a",
