@@ -18,9 +18,9 @@ a proxy.
 Every frame of the first three is one grey of its own, far from its neighbours' greys, so a picture
 says whether it is the right frame.
 
-And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound}.mp4: the
-same greys in SDR, with B-frames, and a beep that starts with frame 45 and lasts half a second. The
-sound is AAC.
+And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound,
+late-cut-picture,late-picture}.mp4: the same greys in SDR, with B-frames, and a beep that starts
+with frame 45 and lasts half a second. The sound is AAC.
 
 - untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
   B-frames and of the AAC encoder.
@@ -31,6 +31,10 @@ sound is AAC.
 - cut-both-ends.mp4: untouched's samples, with edit lists from 0.5 to 2.1 s (#441).
 - late-cut-sound.mp4: untouched's samples, its sound starting 0.4 s after the picture and from its
   0.5 s on, so the beep comes at 1.4 s (#441).
+- late-cut-picture.mp4: untouched's samples, its picture starting 0.7 s after the sound and from
+  its 0.5 s on, so frame 15 is the first that shows, at 0.7 s (#450).
+- late-picture.mp4: untouched's samples, its picture starting 0.4 s after the sound, nothing cut
+  off (#450).
 
 Needs ffmpeg with libx264 on the PATH.
 """
@@ -92,19 +96,22 @@ def start_later(source, target, seconds, end=None):
         out.write(data)
 
 
-def delay_sound(source, target, seconds, tick):
-    """Copies a file whose second and last track is the sound, with one edit, playing that from
-    [tick] of the track on, [seconds] after the file's start. The edit list grows by an entry;
-    ffmpeg writes `moov` last, so no sample moves."""
+def delay_track(source, target, seconds, tick, picture=False):
+    """Copies a file whose first track is the picture and second and last the sound, each with one
+    edit, playing the sound, or the [picture], from [tick] of its track on, [seconds] after the
+    file's start. The edit list grows by an entry, and the file gets longer when that track then
+    ends last; ffmpeg writes `moov` last, so no sample moves."""
     data = bytearray(open(source, "rb").read())
     moov = data.index(b"moov")
-    movie_scale = struct.unpack_from(">I", data, data.index(b"mvhd", moov) + 16)[0]
-    track = data.rindex(b"trak")
+    mvhd = data.index(b"mvhd", moov)
+    movie_scale, movie_length = struct.unpack_from(">II", data, mvhd + 16)
+    track = data.index(b"trak", moov) if picture else data.rindex(b"trak")
     tkhd, edts, elst, mdhd = (data.index(n, track) for n in (b"tkhd", b"edts", b"elst", b"mdhd"))
     scale = struct.unpack_from(">I", data, mdhd + 16)[0]
     length, start = struct.unpack_from(">Ii", data, elst + 12)
     empty = round(seconds * movie_scale)
     length -= round((tick - start) * movie_scale / scale)
+    struct.pack_into(">I", data, mvhd + 20, max(movie_length, empty + length))
     struct.pack_into(">I", data, tkhd + 24, empty + length)
     struct.pack_into(">Ii", data, elst + 12, length, tick)
     struct.pack_into(">I", data, elst + 8, 2)
@@ -141,7 +148,9 @@ def edits():
         ffmpeg("-ss", "0.5", "-i", whole, "-c", "copy", path("cut.mp4"))
         start_later(whole, path("cut-behind-key.mp4"), 1.2)
         start_later(whole, path("cut-both-ends.mp4"), 0.5, end=2.1)
-        delay_sound(whole, path("late-cut-sound.mp4"), 0.4, 25_024)
+        delay_track(whole, path("late-cut-sound.mp4"), 0.4, 25_024)
+        delay_track(whole, path("late-cut-picture.mp4"), 0.7, 8_704, picture=True)
+        delay_track(whole, path("late-picture.mp4"), 0.4, 1_024, picture=True)
         ffmpeg(*beep(1.1, 2.6), "-c:a", "aac", "-b:a", "64k", sound)
         ffmpeg(
             "-itsoffset", "0.4", "-i", sound, "-i", whole, "-map", "1:v", "-map", "0:a",
