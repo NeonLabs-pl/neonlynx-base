@@ -75,6 +75,9 @@ class CachedProjectPictures @Inject constructor(
         val made = project?.asset(mediaId)?.let { asset ->
             try {
                 Thumbnails.thumbnail(context, asset, cache)
+            } catch (e: CancellationException) {
+                // Home was left while the picture waited for its turn: it can still be made.
+                throw e
             } catch (_: Exception) {
                 null
             }
