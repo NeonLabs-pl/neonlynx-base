@@ -204,12 +204,16 @@ fun ChoiceCard(
                 ),
             )
             if (subtitle != null) {
-                Text(
+                val subtitleStyle = if (compact) type.toolLabel else type.label
+                // A narrow card shrinks a long word rather than breaking it (#424).
+                BasicText(
                     text = subtitle,
-                    style = if (compact) type.toolLabel else type.label,
-                    color = if (enabled) colors.textSecondary else colors.textDisabled,
+                    style = subtitleStyle.copy(
+                        color = if (enabled) colors.textSecondary else colors.textDisabled,
+                    ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    autoSize = ShrinkToFit(max = subtitleStyle.fontSize, min = 8.dp),
                 )
             }
         }
