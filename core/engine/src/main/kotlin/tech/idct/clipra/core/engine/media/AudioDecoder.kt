@@ -35,6 +35,13 @@ object AudioDecoder {
             // The decoder is fed the extractor's times; everyone else gets the file's (#437).
             val offset = extractor.selectTimed(context, source, track)
             val trackFormat = extractor.getTrackFormat(track)
+            // Android puts what the edit lists cut off here (#441), and the decoder would take that
+            // much from whatever it is fed first and last, also after a seek. The times decide what
+            // is heard already: what lies before the cut of a sound that starts with its media is
+            // below 0, and what lies after the end is past [endUs]. The last waveform slice passes
+            // none, but ignores what is past the media's length.
+            trackFormat.setInteger(MediaFormat.KEY_ENCODER_DELAY, 0)
+            trackFormat.setInteger(MediaFormat.KEY_ENCODER_PADDING, 0)
             if (startUs > 0) {
                 extractor.seekTo(offset.toExtractor(startUs), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }

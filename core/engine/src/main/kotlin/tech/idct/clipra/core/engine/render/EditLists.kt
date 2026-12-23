@@ -25,6 +25,8 @@ internal class EditLists private constructor(
     val pictureUs: Long?,
     /** The same for the first piece of the sound track. */
     val soundUs: Long?,
+    /** How long the sound's empty edit is, after which Media3 starts it; 0 when it has none. */
+    val soundFromUs: Long,
     /** How long the longest video or sound track plays; 0 when the file doesn't say. */
     val lengthUs: Long,
 ) {
@@ -39,21 +41,17 @@ internal class EditLists private constructor(
     ) {
         fun startUs(movieScale: Long): Long? {
             val first = edits.firstOrNull() ?: return null
-            val empty = first.start == EMPTY
+            val start = if (first.start == EMPTY) edits.getOrNull(1)?.start ?: 0 else first.start
+            return us(firstOffset + late(movieScale) - maxOf(0, start), scale)
+        }
+
+        fun emptyUs(movieScale: Long): Long = us(late(movieScale), scale)
+
+        /** The empty edit ahead of the track, in the track's ticks; 0 when it has none. */
+        private fun late(movieScale: Long): Long {
             // The empty edit counts in the movie's ticks, the rest in the track's.
-            val late =
-                if (empty) {
-                    (
-                        Math.multiplyExact(
-                            first.length,
-                            scale,
-                        ) + movieScale / 2
-                        ) / movieScale
-                } else {
-                    0
-                }
-            val start = if (empty) edits.getOrNull(1)?.start ?: 0 else first.start
-            return us(firstOffset + late - maxOf(0, start), scale)
+            val first = edits.firstOrNull()?.takeIf { it.start == EMPTY } ?: return 0
+            return (Math.multiplyExact(first.length, scale) + movieScale / 2) / movieScale
         }
 
         fun lengthUs(movieScale: Long): Long =
@@ -105,9 +103,11 @@ internal class EditLists private constructor(
             val tracks = movie.inside().filter { it.type == "trak" }.mapNotNull(::readTrack)
                 .filter { it.kind == "vide" || it.kind == "soun" }.toList()
             if (movieScale == 0L || tracks.all { it.edits.isEmpty() }) return null
+            val sound = tracks.firstOrNull { it.kind == "soun" }
             return EditLists(
                 pictureUs = tracks.firstOrNull { it.kind == "vide" }?.startUs(movieScale),
-                soundUs = tracks.firstOrNull { it.kind == "soun" }?.startUs(movieScale),
+                soundUs = sound?.startUs(movieScale),
+                soundFromUs = sound?.emptyUs(movieScale) ?: 0,
                 lengthUs = tracks.maxOf { it.lengthUs(movieScale) },
             )
         }

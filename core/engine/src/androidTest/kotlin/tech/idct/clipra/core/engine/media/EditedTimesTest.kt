@@ -57,15 +57,15 @@ class EditedTimesTest {
     private val dir = File(context.cacheDir, "edited-times")
     private val cache = MediaCache(File(dir, "cache"))
 
-    /** A clip, when its first frame shows, and how long it plays. */
+    /** A clip, when its first frame shows, how long it plays, and when its beep starts. */
     private class Edited(
         val asset: String,
         val firstUs: Long,
         val lengthUs: Long,
         val hdr: Boolean = false,
+        val beepUs: Long = firstUs + 1_500_000,
     ) {
         val name = asset.substringAfterLast('/')
-        val beepUs = firstUs + 1_500_000
 
         fun frameUs(index: Int): Long = firstUs + index * 1_000_000L / 30
 
@@ -78,7 +78,13 @@ class EditedTimesTest {
     private val cut = Edited("golden/edits/cut", -500_000, 2_500_000)
     private val cutBehindKey = Edited("golden/edits/cut-behind-key", -1_200_000, 1_800_000)
     private val lateSound = Edited("golden/edits/late-sound", 0, 3_000_000)
-    private val withBeep = listOf(untouched, cut, cutBehindKey, lateSound)
+    private val cutBothEnds = Edited("golden/edits/cut-both-ends", -500_000, 1_600_000)
+
+    /** Its sound is late and has its start cut off, so the beep isn't with frame 45. */
+    private val lateCutSound =
+        Edited("golden/edits/late-cut-sound", 0, 3_000_000, beepUs = 1_400_000)
+    private val withBeep =
+        listOf(untouched, cut, cutBehindKey, lateSound, cutBothEnds, lateCutSound)
 
     /** Its frames are up to 8 ms off an even 30 a second: [uneven]. It has no beep. */
     private val latePicture = Edited("golden/hdr/late", 400_000, 3_400_000, hdr = true)
@@ -168,6 +174,9 @@ class EditedTimesTest {
             cut to 12_000,
             cutBehindKey to 16_000,
             lateSound to 378_666,
+            cutBothEnds to 12_000,
+            // In the silence ahead of the sound: what was cut off it has times from 0 on.
+            lateCutSound to 6_667,
         )
         for ((clip, expectedUs) in first) {
             var firstUs = Long.MAX_VALUE
@@ -178,13 +187,9 @@ class EditedTimesTest {
         }
     }
 
-    /**
-     * Not of the cut clips: after a seek the decoder leaves out as much as was cut off, on every
-     * version (#441).
-     */
     @Test
     fun aStretchOfTheSoundIsReadFromWithinIt() {
-        for (clip in listOf(untouched, lateSound)) {
+        for (clip in withBeep) {
             val path = file(clip).path
             val fromUs = clip.beepUs - 150_000
             var firstUs = Long.MAX_VALUE
