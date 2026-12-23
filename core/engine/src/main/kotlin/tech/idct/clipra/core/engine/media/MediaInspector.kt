@@ -6,9 +6,11 @@ import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import java.nio.ByteBuffer
@@ -148,7 +150,8 @@ object MediaInspector {
         MediaMetadataRetriever().use { retriever ->
             retriever.setDataSource(context, uri)
             fun meta(key: Int) = retriever.extractMetadata(key)
-            val durationMs = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
+            val durationMs = editedMs(context, uri)
+                ?: meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
             val hasVideo = meta(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"
             base.copy(
                 durationUs = durationMs * 1_000,
@@ -165,6 +168,16 @@ object MediaInspector {
                 },
             )
         }
+
+    /**
+     * How long [uri] plays by its edit lists, on Android 10, whose retriever counts what was cut
+     * off too (#437); rounded as later retrievers do. Null when the retriever is right.
+     */
+    private fun editedMs(context: Context, uri: Uri): Long? {
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.Q) return null
+        val lengthUs = EditLists.of(context, uri.toString())?.lengthUs ?: 0
+        return if (lengthUs > 0) (lengthUs + 500) / 1_000 else null
+    }
 
     /**
      * The recording date a video's container holds, as `MediaMetadataRetriever` gives it

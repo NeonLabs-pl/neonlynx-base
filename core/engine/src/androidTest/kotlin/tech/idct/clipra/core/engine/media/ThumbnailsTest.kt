@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
@@ -57,11 +56,9 @@ class ThumbnailsTest {
     @Test
     fun anHdrVideosStillBeforeItsPictureStartsIsItsFirstPicture() = runBlocking {
         val asset = video("late")
-        // Android 10 has the first picture at 0 (#437).
-        val firstUs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) 400_000L else 0L
-        val first = greyAt(asset, firstUs)
+        val first = greyAt(asset, 400_000)
         assertTrue("the first frame is grey $first", first > 20)
-        assertTrue("the next one too", abs(first - greyAt(asset, firstUs + 40_000)) > 30)
+        assertTrue("the next one too", abs(first - greyAt(asset, 440_000)) > 30)
 
         assertGrey(first, decoded(Thumbnails.thumbnail(context, asset, cache)))
         assertGrey(first, decoded(Thumbnails.filmstripFrame(context, asset, cache, 0)))

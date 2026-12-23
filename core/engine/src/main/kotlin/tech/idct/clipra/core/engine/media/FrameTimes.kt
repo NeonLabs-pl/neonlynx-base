@@ -2,6 +2,7 @@ package tech.idct.clipra.core.engine.media
 
 import android.content.Context
 import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.selectTimed
 import tech.idct.clipra.core.engine.render.videoTrack
 
 /**
@@ -10,9 +11,8 @@ import tech.idct.clipra.core.engine.render.videoTrack
  * rate it claims (30.06 fps, or variable), so spreading the duration evenly over the frames put
  * the steadying and the masks a little off the frames they belong to.
  *
- * A video cut without encoding starts at a key frame before the cut, and from Android 11 the
- * frames up to the cut have times below 0. They are listed too, since the retriever's index
- * counts them.
+ * A video cut without encoding starts at a key frame before the cut, and the frames up to the cut
+ * have times below 0. They are listed too, since the retriever's index counts them.
  */
 internal class FrameTimes(private val times: LongArray) {
     /** Frame [index]'s time, or [fallback] when the container lists fewer frames. */
@@ -43,25 +43,23 @@ internal class FrameTimes(private val times: LongArray) {
     }
 
     companion object {
-        /** The frame times of [source] (a file path or a content URI); none when unreadable. */
-        fun of(context: Context, source: String): FrameTimes = FrameTimes(
-            runCatching {
-                val extractor = MediaSources.open(context, source)
-                try {
-                    val track = extractor.videoTrack() ?: return@runCatching LongArray(0)
-                    extractor.selectTrack(track)
-                    val times = ArrayList<Long>()
-                    // Not until a time below 0: only the end of the file has no track.
-                    while (extractor.sampleTrackIndex >= 0) {
-                        times += extractor.sampleTime
-                        extractor.advance()
-                    }
-                    // Samples come in decoding order; frames show in time order.
-                    times.sorted().toLongArray()
-                } finally {
-                    extractor.release()
+        /**
+         * The frame times of [source] (a file path or a content URI); none when it has no picture.
+         * Throws when it can't be opened: masks and camera motion are kept by these times, and
+         * would keep evenly spread ones for good.
+         */
+        fun of(context: Context, source: String): FrameTimes = MediaSources.read(context, source) {
+            val times = ArrayList<Long>()
+            videoTrack()?.let { track ->
+                val offset = selectTimed(context, source, track)
+                // Not until a time below 0: only the end of the file has no track.
+                while (sampleTrackIndex >= 0) {
+                    times += offset.toFile(sampleTime)
+                    advance()
                 }
-            }.getOrDefault(LongArray(0)),
-        )
+            }
+            // Samples come in decoding order; frames show in time order.
+            FrameTimes(times.sorted().toLongArray())
+        }
     }
 }

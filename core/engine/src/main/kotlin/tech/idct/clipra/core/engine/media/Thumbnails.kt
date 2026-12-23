@@ -11,8 +11,11 @@ import android.util.Log
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.TrackOffset
 import tech.idct.clipra.core.engine.render.VideoStills
 import tech.idct.clipra.core.engine.render.hdrSignal
+import tech.idct.clipra.core.engine.render.selectTimed
+import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import java.io.File
@@ -210,9 +213,18 @@ object Thumbnails {
     ): Bitmap? {
         val source = uri.toString()
         // None while the file can't be read: an HDR video taken for SDR would keep a flat picture.
-        val video = MediaSources.videoFormat(context, source) ?: return null
-        if (video.hdrSignal() == null) {
-            return retrieved(context, uri, timeUs, width, height, exact)
+        val (hdr, offset) = try {
+            MediaSources.read(context, source) {
+                videoTrack()?.let {
+                    getTrackFormat(it).hdrSignal() to
+                        selectTimed(context, source, it)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (hdr == null) {
+            return retrieved(context, uri, timeUs, offset, width, height, exact)
         }
         return hdrStills.withLock {
             try {
@@ -229,6 +241,7 @@ object Thumbnails {
         context: Context,
         uri: Uri,
         timeUs: Long,
+        offset: TrackOffset,
         width: Int,
         height: Int,
         exact: Boolean,
@@ -240,7 +253,7 @@ object Thumbnails {
             } else {
                 MediaMetadataRetriever.OPTION_CLOSEST_SYNC
             }
-            retriever.getScaledFrameAtTime(timeUs, option, width, height)
+            retriever.getScaledFrameAtTime(offset.toExtractor(timeUs), option, width, height)
         }
     } catch (_: RuntimeException) {
         null

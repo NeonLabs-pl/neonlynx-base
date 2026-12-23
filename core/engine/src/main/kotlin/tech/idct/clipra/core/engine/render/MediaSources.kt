@@ -50,13 +50,17 @@ internal fun MediaExtractor.videoTrack(): Int? = (0 until trackCount).firstOrNul
     getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
 }
 
+/** The track whose sound is read: the first sound track, or null. */
+internal fun MediaExtractor.soundTrack(): Int? = (0 until trackCount).firstOrNull {
+    getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+}
+
 /** What the container says of the picture the compositor draws; null when it has none. */
 internal fun MediaExtractor.videoFormat(): MediaFormat? = videoTrack()?.let(::getTrackFormat)
 
 /** The MIME type of the sound; null when there is none. */
-internal fun MediaExtractor.soundMime(): String? = (0 until trackCount).firstNotNullOfOrNull {
-    getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.takeIf { mime -> mime.startsWith("audio/") }
-}
+internal fun MediaExtractor.soundMime(): String? =
+    soundTrack()?.let { getTrackFormat(it).getString(MediaFormat.KEY_MIME) }
 
 /** A video track's size as it is shown, upright. */
 internal fun MediaFormat.shownSize(): Size {
