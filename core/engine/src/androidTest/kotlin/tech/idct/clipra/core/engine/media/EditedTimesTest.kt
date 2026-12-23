@@ -175,8 +175,7 @@ class EditedTimesTest {
             cutBehindKey to 16_000,
             lateSound to 378_666,
             cutBothEnds to 12_000,
-            // In the silence ahead of the sound: what was cut off it has times from 0 on.
-            lateCutSound to 6_667,
+            lateCutSound to 412_000,
         )
         for ((clip, expectedUs) in first) {
             var firstUs = Long.MAX_VALUE
@@ -203,6 +202,17 @@ class EditedTimesTest {
             assertTrue("${clip.name} to $lastUs", clip.beepUs + 200_000 - lastUs in 0..64_000)
             assertBeep(clip.name, clip.beepUs, beep(path, fromUs))
             assertEquals(clip.name, null, beep(path, 0, clip.beepUs - 100_000))
+        }
+    }
+
+    /** What was cut off a late sound has times in that silence, which the file doesn't mean. */
+    @Test
+    fun nothingIsReadFromTheSilenceAheadOfALateSound() {
+        for ((clip, expectedUs) in mapOf(lateSound to 378_666, lateCutSound to 412_000)) {
+            val path = file(clip).path
+            assertEquals(clip.name, emptyList<Long>(), pieces(path, 100_000, 300_000))
+            val firstUs = pieces(path, 100_000).min()
+            assertEquals(clip.name, expectedUs.toDouble(), firstUs.toDouble(), 1.0)
         }
     }
 
@@ -335,6 +345,13 @@ class EditedTimesTest {
         (0 until count step 10).flatMap { from ->
             retriever.getFramesAtIndex(from, minOf(10, count - from)).map(::grey)
         }
+    }
+
+    /** The times of the pieces [AudioDecoder] gives of [source] from [fromUs] to [toUs]. */
+    private fun pieces(source: String, fromUs: Long, toUs: Long = Long.MAX_VALUE): List<Long> {
+        val times = mutableListOf<Long>()
+        AudioDecoder.decode(context, source, fromUs, toUs) { _, _, _, timeUs -> times += timeUs }
+        return times
     }
 
     /** When the beep starts in [source], as [AudioDecoder] reads it; null when there is none. */

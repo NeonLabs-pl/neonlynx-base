@@ -78,12 +78,7 @@ class OldTimesTest {
     /** Its picture was right, and what was made of its sound wasn't. */
     @Test
     fun everythingMadeOfAVideoWithALateSoundGoes() {
-        val asset = asset(media("late-sound"))
-        val old = files(asset)
-
-        restore(asset)
-
-        assertEquals(emptyList<File>(), old.filter { it.exists() })
+        assertAllGoes(media("late-sound"))
     }
 
     @Test
@@ -118,9 +113,9 @@ class OldTimesTest {
         assertAllGoes(media("cut", sound = false))
     }
 
-    /** Its decoded copy began with too little silence, below Android 12. */
+    /** What was cut off its sound was read in the silence ahead of it (#448). */
     @Test
-    @Config(sdk = [29, 30])
+    @Config(sdk = [29, 30, 31, 34])
     fun everythingMadeOfAVideoWithALateAndCutSoundGoes() {
         assertAllGoes(media("late-cut-sound"))
     }
@@ -138,14 +133,17 @@ class OldTimesTest {
         assertEquals(0, cache.pictureVersion(asset.id))
     }
 
-    /** Android 12 and later followed the edit list, and make no decoded copy. */
+    /**
+     * Android 12 and later followed the edit list, and make no decoded copy: a late sound with
+     * nothing cut off its start was read right.
+     */
     @Test
     @Config(sdk = [34])
     fun nothingGoesWhereTheTimesWereRight() {
-        val media = listOf("late-sound", "late-cut-sound").map { asset(media(it)) }
-        val kept = media.flatMap(::files)
+        val asset = asset(media("late-sound"))
+        val kept = files(asset)
 
-        restore(*media.toTypedArray())
+        restore(asset)
 
         assertEquals(kept, kept.filter { it.exists() })
     }
