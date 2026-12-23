@@ -30,6 +30,7 @@ import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.Clip
 import tech.idct.clipra.core.model.ClipType
 import tech.idct.clipra.core.model.Project
+import tech.idct.clipra.core.model.Size
 import tech.idct.clipra.core.model.Speed
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -147,8 +148,8 @@ class ReversedVideos @Inject constructor(
             sourceSpanUs = spanUs,
         )
         val timeline = RenderTimeline(
-            width = shape.width,
-            height = shape.height,
+            width = shape.size.width,
+            height = shape.size.height,
             frameRate = shape.frameRate,
             durationUs = spanUs,
             background = Color.BLACK,
@@ -204,7 +205,7 @@ class ReversedVideos @Inject constructor(
     }
 
     /** The size and frame rate of a copy of [path]: its own, at most proxy size. */
-    private class Shape(val width: Int, val height: Int, val frameRate: Int)
+    private class Shape(val size: Size, val frameRate: Int)
 
     private fun shapeOf(path: String): Shape {
         val extractor = MediaSources.open(context, path)
@@ -212,11 +213,10 @@ class ReversedVideos @Inject constructor(
             val track = checkNotNull(extractor.videoTrack()) { "No picture in $path" }
             val format = extractor.getTrackFormat(track)
             extractor.selectTrack(track)
-            val shown = format.shownSize()
-            val shortSide = minOf(shown.width, shown.height)
-            val scale = minOf(1f, ProxyGenerator.SHORT_SIDE.toFloat() / shortSide)
-            fun even(side: Int) = maxOf(2, (side * scale / 2).roundToInt() * 2)
-            return Shape(even(shown.width), even(shown.height), frameRateOf(extractor, format))
+            return Shape(
+                ProxyGenerator.size(format.shownSize()),
+                frameRateOf(extractor, format),
+            )
         } finally {
             extractor.release()
         }

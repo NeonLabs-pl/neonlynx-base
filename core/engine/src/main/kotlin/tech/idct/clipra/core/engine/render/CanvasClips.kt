@@ -32,6 +32,9 @@ import java.util.concurrent.Executors
  * projects never reach its end. Its pictures are written directly ([BlankAvc]), a few bytes
  * each, so it takes no encoder and is made in a moment. One clip per rate, kept in the app's
  * files, where clearing the cache can't take it away from a preview that is playing it.
+ *
+ * The proxy of an HDR video is drawn on a canvas of its own, with a picture at each of the
+ * video's frame times ([write]).
  */
 object CanvasClips {
     /** A canvas clip and its length as the file reports it. */
@@ -176,26 +179,34 @@ object CanvasClips {
         }
     }
 
-    /**
-     * Writes [DURATION_US] of blank pictures at [frameRate], a key frame a second. Media3's
-     * muxer, not Android's: MediaMuxer takes about 140 µs a sample on a Galaxy S9, five seconds
-     * for the 60 fps clip.
-     */
-    @OptIn(UnstableApi::class)
+    /** Writes [DURATION_US] of blank pictures at [frameRate]. */
     private fun mux(file: File, frameRate: Int) {
         val frames = DURATION_US * frameRate / 1_000_000L
+        val timesUs = (0 until frames).asSequence().map { it * 1_000_000L / frameRate }
+        write(file, timesUs, frameRate)
+    }
+
+    /**
+     * Writes a blank picture at each of [timesUs], in order and none below 0, with a key frame
+     * a second. Media3's muxer, not Android's: MediaMuxer takes about 140 µs a sample on a
+     * Galaxy S9, five seconds for the 60 fps clip.
+     * Where the first picture comes after 0, the file has a sound to leave out ([LateStart]).
+     */
+    @OptIn(UnstableApi::class)
+    internal fun write(file: File, timesUs: Sequence<Long>, frameRate: Int? = null) {
         val format = MediaFormat.createVideoFormat(MIME, SIDE, SIDE).apply {
             setByteBuffer("csd-0", ByteBuffer.wrap(START_CODE + BlankAvc.sps))
             setByteBuffer("csd-1", ByteBuffer.wrap(START_CODE + BlankAvc.pps))
-            setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+            frameRate?.let { setInteger(MediaFormat.KEY_FRAME_RATE, it) }
         }
-        // A second's pictures: an IDR, then skipped ones. The groups differ only in the IDR's id.
+        // A group's pictures: an IDR, then skipped ones. The groups differ only in the IDR's id.
         // The muxer batches samples and keeps their buffers until it writes them, so each
         // sample gets its own view of a picture that never changes.
         val idrs = Array(2) { ByteBuffer.wrap(START_CODE + BlankAvc.idr(it)) }
-        val skipped = Array(frameRate) {
+        val skipped = Array(BlankAvc.MAX_GROUP) {
             if (it == 0) null else ByteBuffer.wrap(START_CODE + BlankAvc.skipped(it))
         }
+        var groups = 0
         FileOutputStream(file).use { output ->
             val muxer = Mp4Muxer.Builder(output)
                 .setSampleBatchingEnabled(true)
@@ -203,14 +214,12 @@ object CanvasClips {
                 .build()
             try {
                 val track = muxer.addTrack(MediaFormatUtil.createFormatFromMediaFormat(format))
-                for (i in 0 until frames) {
-                    val inGroup = (i % frameRate).toInt()
-                    val key = inGroup == 0
+                if (timesUs.first() > 0) LateStart.hold(muxer)
+                for ((timeUs, place) in timesUs.zip(BlankAvc.placesInGroup(timesUs))) {
+                    val key = place == 0
                     val picture =
-                        (if (key) idrs[((i / frameRate) % 2).toInt()] else skipped[inGroup]!!)
-                            .duplicate()
+                        (if (key) idrs[groups++ % 2] else skipped[place]!!).duplicate()
                     val flags = if (key) C.BUFFER_FLAG_KEY_FRAME else 0
-                    val timeUs = i * 1_000_000L / frameRate
                     muxer.writeSampleData(
                         track,
                         picture,

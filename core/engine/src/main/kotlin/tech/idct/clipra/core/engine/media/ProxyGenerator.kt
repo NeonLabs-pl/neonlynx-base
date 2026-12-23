@@ -5,28 +5,45 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
+import androidx.media3.muxer.Muxer
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.DefaultMuxer
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.suspendCancellableCoroutine
+import tech.idct.clipra.core.engine.render.CanvasClips
+import tech.idct.clipra.core.engine.render.LateStart
+import tech.idct.clipra.core.engine.render.LayerCompositor
+import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.hdrSignal
+import tech.idct.clipra.core.engine.render.shownSize
+import tech.idct.clipra.core.engine.render.videoTimeline
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
+import tech.idct.clipra.core.model.Size
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Makes the 720p H.264 proxy the editor plays: short side 720, a key frame every second for
  * quick seeking, sound kept. Export always reads the original.
+ *
+ * An HDR video's proxy is SDR, drawn by the layer compositor, so that the preview shows what the
+ * export will (ADR 0009, point 4). Media3 would convert it its own way, darker.
  */
 @OptIn(UnstableApi::class)
 object ProxyGenerator {
@@ -36,12 +53,92 @@ object ProxyGenerator {
     fun needsProxy(asset: MediaAsset): Boolean =
         asset.kind == MediaKind.Video && minOf(asset.width, asset.height) > SHORT_SIDE
 
+    /** The size of a copy of a video shown at [video]: its own, at most the proxy's. */
+    internal fun size(video: Size): Size {
+        val scale = minOf(1f, SHORT_SIDE.toFloat() / minOf(video.width, video.height))
+        fun even(side: Int) = maxOf(2, (side * scale / 2).roundToInt() * 2)
+        return Size(even(video.width), even(video.height))
+    }
+
     suspend fun generate(context: Context, source: Uri, output: File) {
         output.parentFile?.mkdirs()
         val partial = File(output.path + ".part").apply { delete() }
-        val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
-            .setEffects(Effects(emptyList(), listOf(Presentation.createForShortSide(SHORT_SIDE))))
+        val video = MediaSources.videoFormat(context, source.toString())
+        if (video?.hdrSignal() == null) {
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
+                .setEffects(
+                    Effects(emptyList(), listOf(Presentation.createForShortSide(SHORT_SIDE))),
+                )
+                .build()
+            transform(context) { it.start(item, partial.path) }
+        } else {
+            val timesUs = FrameTimes.of(context, source.toString()).shown()
+            check(timesUs.isNotEmpty()) { "No frames in $source" }
+            val sound = MediaSources.soundMime(context, source.toString())
+            val canvas = File(output.path + ".canvas")
+            try {
+                CanvasClips.write(canvas, timesUs.asSequence())
+                val composition =
+                    toneMapped(source, size(video.shownSize()), timesUs, canvas, sound)
+                val muxers =
+                    LateStart.Factory(DefaultMuxer.Factory(), timesUs.first(), sound != null)
+                transform(context, muxers) { it.start(composition, partial.path) }
+            } finally {
+                canvas.delete()
+            }
+        }
+        check(partial.renameTo(output)) { "Couldn't move the proxy into place" }
+    }
+
+    /**
+     * The HDR video [source] drawn at [size] onto [canvas], a blank clip with a picture at each
+     * of the video's own frame times, [timesUs]: person masks and camera motion are made from
+     * the proxy and applied to the original by those times. [sound] is what its sound is, if any.
+     */
+    private fun toneMapped(
+        source: Uri,
+        size: Size,
+        timesUs: List<Long>,
+        canvas: File,
+        sound: String?,
+    ): Composition {
+        val timeline =
+            videoTimeline(source.toString(), size, timesUs.last() + 1, canvasRate(timesUs))
+        val picture = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(canvas)))
+            .setRemoveAudio(true)
+            .setEffects(Effects(emptyList(), listOf(LayerCompositor(timeline))))
             .build()
+        val sequences = mutableListOf(
+            EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO)).addItem(picture).build(),
+        )
+        if (sound != null) {
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
+                .setRemoveVideo(true)
+                .build()
+            sequences +=
+                EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)).addItem(item).build()
+        }
+        // AAC is copied, as Transformer does for the proxies of SDR videos; other sound is encoded.
+        return Composition.Builder(sequences)
+            .setTransmuxAudio(sound == MimeTypes.AUDIO_AAC)
+            .build()
+    }
+
+    /**
+     * The frame rate that lets no frame of [timesUs] show early: half a frame at it is how early
+     * the compositor may show one, so it follows from the shortest gap between two.
+     */
+    internal fun canvasRate(timesUs: List<Long>): Int {
+        val gapUs = timesUs.zipWithNext { a, b -> b - a }.minOrNull() ?: return MIN_CANVAS_RATE
+        return ceil(1e6 / gapUs).toInt().coerceIn(MIN_CANVAS_RATE, MAX_CANVAS_RATE)
+    }
+
+    /** Runs the Transformer that [start] starts, to its end. */
+    private suspend fun transform(
+        context: Context,
+        muxers: Muxer.Factory = DefaultMuxer.Factory(),
+        start: (Transformer) -> Unit,
+    ) {
         val main = Handler(Looper.getMainLooper())
         var transformer: Transformer? = null
         suspendCancellableCoroutine { continuation ->
@@ -50,6 +147,7 @@ object ProxyGenerator {
                 transformer = Transformer.Builder(context)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setMuxerFactory(muxers)
                     .setEncoderFactory(
                         DefaultEncoderFactory.Builder(context)
                             .setRequestedVideoEncoderSettings(
@@ -74,10 +172,14 @@ object ProxyGenerator {
                         }
                     })
                     .build()
-                    .also { it.start(item, partial.path) }
+                    .also(start)
             }
             continuation.invokeOnCancellation { main.post { transformer?.cancel() } }
         }
-        check(partial.renameTo(output)) { "Couldn't move the proxy into place" }
     }
+
+    private const val MIN_CANVAS_RATE = 30
+
+    /** Half a frame at it, 0.5 ms, is still far more than a muxer rounds frame times by. */
+    private const val MAX_CANVAS_RATE = 1_000
 }

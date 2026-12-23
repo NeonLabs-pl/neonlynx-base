@@ -28,6 +28,7 @@ import tech.idct.clipra.core.engine.export.ExportRenderer
 import tech.idct.clipra.core.engine.media.MediaCache
 import tech.idct.clipra.core.engine.media.MediaInspector
 import tech.idct.clipra.core.engine.media.ProjectMediaResolver
+import tech.idct.clipra.core.engine.media.ProxyGenerator
 import tech.idct.clipra.core.engine.media.ReversedVideos
 import tech.idct.clipra.core.engine.media.Thumbnails
 import tech.idct.clipra.core.model.AspectRatio
@@ -185,6 +186,25 @@ class HdrVideoTest {
                 assertToneMapped(what, plain, hdr, frame, place, ENCODED_SPOTS, ENCODED)
             }
             exported.file.delete()
+        }
+    }
+
+    /** The proxy the preview plays is SDR: converted once, not again (#436). */
+    @Test
+    fun theProxyIsToneMappedOnce() = runBlocking {
+        for (card in cards) {
+            val proxy = File(dir, "proxy-${card.transfer}.mp4")
+            ProxyGenerator.generate(context, Uri.fromFile(card.clip), proxy)
+            withVideo(proxy) { assertNull(it.hdr) }
+            assertToneMapped(
+                "${card.transfer}, the proxy",
+                plainFrame(card.clip),
+                HdrSignal(card.transfer),
+                plainFrame(proxy),
+                WHOLE,
+                ENCODED_SPOTS,
+                ENCODED,
+            )
         }
     }
 
