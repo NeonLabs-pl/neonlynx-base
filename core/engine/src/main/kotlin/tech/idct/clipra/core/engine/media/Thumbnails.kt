@@ -37,7 +37,7 @@ object Thumbnails {
 
     /** The cached thumbnail of [asset], made on first use; null for sound or unreadable media. */
     suspend fun thumbnail(context: Context, asset: MediaAsset, cache: MediaCache): File? =
-        cached(cache.thumbnail(asset.id)) {
+        cached(cache, asset.id, cache.thumbnail(asset.id)) {
             when (asset.kind) {
                 MediaKind.Photo -> decodePhoto(context, Uri.parse(asset.uri), THUMBNAIL_SIZE)
 
@@ -62,7 +62,7 @@ object Thumbnails {
         asset: MediaAsset,
         cache: MediaCache,
         index: Int,
-    ): File? = cached(cache.filmstripFrame(asset.id, index)) {
+    ): File? = cached(cache, asset.id, cache.filmstripFrame(asset.id, index)) {
         val proxy = cache.proxy(asset.id)
         val uri = if (proxy.exists()) Uri.fromFile(proxy) else Uri.parse(asset.uri)
         val width = if (asset.height > 0) asset.width * FILMSTRIP_HEIGHT / asset.height else 0
@@ -70,9 +70,29 @@ object Thumbnails {
         frame(context, uri, timeUs, width.coerceAtLeast(1), FILMSTRIP_HEIGHT)
     }
 
-    /** [file], made from what [read] gives unless it is there; null when that is nothing. */
-    private suspend fun cached(file: File, read: suspend () -> Bitmap?): File? =
-        if (file.exists()) file else read()?.let { save(it, file) }
+    /**
+     * [file], a picture of [mediaId], made from what [read] gives unless it is there; null when
+     * that is nothing. A picture that may have been read from an old file, deleted meanwhile
+     * ([MediaCache.keepPicture]), is read again.
+     */
+    private suspend fun cached(
+        cache: MediaCache,
+        mediaId: String,
+        file: File,
+        read: suspend () -> Bitmap?,
+    ): File? {
+        do {
+            val version = cache.pictureVersion(mediaId)
+            if (file.exists()) return file
+            val bitmap = read()
+            if (bitmap != null &&
+                save(bitmap, file) { move -> cache.keepPicture(mediaId, version, move) }
+            ) {
+                return file
+            }
+        } while (cache.pictureVersion(mediaId) != version)
+        return null
+    }
 
     /**
      * The picture of [asset] at [sourceTimeUs] (in the asset's own time), no larger than
@@ -224,16 +244,16 @@ object Thumbnails {
         null
     }
 
-    private fun save(bitmap: Bitmap, file: File): File {
+    /** Writes [bitmap] and has [keep] move it to [file]; false when that didn't. */
+    private fun save(bitmap: Bitmap, file: File, keep: (move: () -> Unit) -> Boolean): Boolean {
         file.parentFile?.mkdirs()
         // A file of its own for each writer: Home and the editor can make the same still at once.
         val partial = File.createTempFile(file.name, ".part", file.parentFile)
         try {
             partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            partial.renameTo(file)
+            return keep { partial.renameTo(file) }
         } finally {
             partial.delete()
         }
-        return file
     }
 }

@@ -75,11 +75,17 @@ class ReversedVideos @Inject constructor(
             val path = job.file.path
             if (job.file.exists() || path in failed || !queued.add(path)) continue
             WORKER.execute {
+                var outdated = false
                 try {
-                    if (!make(job)) failed += path
+                    if (!make(job)) {
+                        outdated = cache.pictureVersion(job.mediaId) != job.pictures
+                        if (!outdated) failed += path
+                    }
                 } finally {
                     queued -= path
                 }
+                // Asked for again, now that it isn't queued: from the new proxy, once it is made.
+                if (outdated) cache.voiceReady()
             }
         }
     }
@@ -95,8 +101,14 @@ class ReversedVideos @Inject constructor(
         return make(job)
     }
 
-    /** What one copy is made of: [toUs] - [fromUs] of [path], whose media lasts [mediaUs]. */
+    /**
+     * What one copy is made of: [toUs] - [fromUs] of [path], whose media lasts [mediaUs].
+     * [pictures] is the media's [MediaCache.pictureVersion] when [path] was looked up: once its
+     * old proxy is deleted (ADR 0009, point 6), a copy made from it isn't kept.
+     */
     private class Job(
+        val mediaId: String,
+        val pictures: Int,
         val file: File,
         val path: String,
         val fromUs: Long,
@@ -112,26 +124,35 @@ class ReversedVideos @Inject constructor(
         val ref = clip.source ?: return null
         if (ref.outPointUs <= ref.inPointUs) return null
         val asset = project.asset(ref.mediaId) ?: return null
+        val pictures = cache.pictureVersion(asset.id)
         // Made from the original, a 4K copy would decode at full size for minutes.
         if (ProxyGenerator.needsProxy(asset) && !cache.proxy(asset.id).exists()) return null
         val path = resolver.source(asset) ?: return null
         val file = cache.reversedVideo(asset.id, ref.inPointUs, ref.outPointUs)
-        return Job(file, path, ref.inPointUs, ref.outPointUs, asset.durationUs)
+        return Job(
+            asset.id,
+            pictures,
+            file,
+            path,
+            ref.inPointUs,
+            ref.outPointUs,
+            asset.durationUs,
+        )
     }
 
     private fun make(job: Job): Boolean = synchronized(LOCKS.getOrPut(job.file.path) { Any() }) {
         if (job.file.exists()) return@synchronized true
+        if (cache.pictureVersion(job.mediaId) != job.pictures) return@synchronized false
         try {
-            runBlocking { generate(job) }
-            cache.voiceReady()
-            true
+            runBlocking { generate(job) }.also { if (it) cache.voiceReady() }
         } catch (e: Exception) {
             Log.w(TAG, "No reversed copy ${job.file.name}", e)
             false
         }
     }
 
-    private suspend fun generate(job: Job) {
+    /** Makes the copy of [job]; false when what it was made from was deleted meanwhile. */
+    private suspend fun generate(job: Job): Boolean {
         val shape = shapeOf(job.path)
         val spanUs = job.toUs - job.fromUs
         val clip = RenderClip(
@@ -198,7 +219,9 @@ class ReversedVideos @Inject constructor(
                 }
                 continuation.invokeOnCancellation { main.post { transformer?.cancel() } }
             }
-            check(partial.renameTo(job.file)) { "Couldn't move the reversed copy into place" }
+            return cache.keepPicture(job.mediaId, job.pictures) {
+                check(partial.renameTo(job.file)) { "Couldn't move the reversed copy into place" }
+            }
         } finally {
             partial.delete()
         }

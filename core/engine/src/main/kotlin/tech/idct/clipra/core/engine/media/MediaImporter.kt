@@ -21,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tech.idct.clipra.core.engine.render.MediaSources
+import tech.idct.clipra.core.engine.render.hdrSignal
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.SharedCopies
@@ -78,10 +80,12 @@ class MediaImporter @Inject constructor(
     /**
      * Makes again what the import made and the cache lost (#217), as after the system or
      * Settings cleared it: the thumbnail and the proxy of each of [media], whose originals can
-     * be read. Filmstrips and waveforms come back on their own once they are shown. Reads the
+     * be read. Filmstrips and waveforms come back on their own once they are shown. The pictures
+     * an older Clipra made of HDR videos go first, and are made again with the rest. Reads the
      * originals, so this runs off the main thread.
      */
     suspend fun restore(media: List<MediaAsset>) {
+        media.forEach(::renewPictures)
         // The thumbnails first, a frame each, so the proxies then have the decoders to themselves.
         for (asset in media) {
             try {
@@ -94,6 +98,21 @@ class MediaImporter @Inject constructor(
             }
         }
         media.forEach(proxies::request)
+    }
+
+    /**
+     * Deletes the pictures of [asset] when it is an HDR video and an older Clipra made them,
+     * darker or flat (ADR 0009, point 6). Each video is looked at once; one that can't be read
+     * keeps its pictures until it can.
+     */
+    private fun renewPictures(asset: MediaAsset) {
+        if (asset.kind != MediaKind.Video || cache.picturesRenewed(asset.id)) return
+        val video = MediaSources.videoFormat(context, asset.uri) ?: return
+        try {
+            cache.renewPictures(asset.id, hdr = video.hdrSignal() != null)
+        } catch (_: IOException) {
+            // The note couldn't be written, as when storage is full: looked at again next time.
+        }
     }
 
     private fun isOtherAppsContent(uri: Uri): Boolean {
@@ -159,6 +178,8 @@ class MediaImporter @Inject constructor(
     }
 
     private suspend fun prepare(asset: MediaAsset): MediaAsset {
+        // Another project may have had the same video, with pictures of an older Clipra.
+        renewPictures(asset)
         Thumbnails.thumbnail(context, asset, cache)
         proxies.request(asset)
         if (asset.hasAudio || asset.kind == MediaKind.Audio) {

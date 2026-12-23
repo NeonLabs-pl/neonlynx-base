@@ -3,6 +3,7 @@ package tech.idct.clipra.feature.home
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.MediaFormat
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,11 +22,16 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.util.DataSource
 import tech.idct.clipra.core.data.db.ProjectIndexDao
 import tech.idct.clipra.core.data.db.ProjectIndexEntry
 import tech.idct.clipra.core.data.project.ProjectFiles
 import tech.idct.clipra.core.data.project.ProjectRepository
+import tech.idct.clipra.core.engine.media.LastingAccess
 import tech.idct.clipra.core.engine.media.MediaCache
+import tech.idct.clipra.core.engine.media.MediaImporter
+import tech.idct.clipra.core.engine.media.Proxies
 import tech.idct.clipra.core.engine.media.Thumbnails
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
@@ -118,6 +124,43 @@ class CachedProjectPicturesTest {
         photo("tram")
         Thumbnails.thumbnail(context, tram, cache)
         assertNotNull(pictures.picture("lisbon", "tram"))
+    }
+
+    /**
+     * Home stays in memory while the editor is open, and the editor deletes the pictures an
+     * older Clipra made of an HDR video (#436): Home then shows the one made after.
+     */
+    @Test
+    fun anHdrVideosNewThumbnailReplacesTheOneInMemory() = runBlocking {
+        val original = original("beach").apply { writeText("an HLG video") }
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, 1280, 720)
+        format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
+        val source = DataSource.toDataSource(original.path)
+        ShadowMediaExtractor.addTrack(source, format, ByteArray(8))
+        val uri = Uri.fromFile(original).toString()
+        val beach = MediaAsset("beach", uri, MediaKind.Video, "beach.mp4", 0, 1280, 720)
+        val pictures = pictures()
+        thumbnail("beach", width = 16)
+        assertEquals(16, pictures.picture("lisbon", "beach")?.width)
+
+        val importer = MediaImporter(
+            context,
+            cache,
+            Proxies(context, cache),
+            SharedCopies(File(folder.root, "shared")),
+            LastingAccess { true },
+        )
+        importer.restore(listOf(beach))
+        thumbnail("beach", width = 32)
+
+        assertEquals(32, pictures.picture("lisbon", "beach")?.width)
+    }
+
+    /** A thumbnail in the cache, [width] pixels wide. */
+    private fun thumbnail(id: String, width: Int) {
+        val bitmap = Bitmap.createBitmap(width, 9, Bitmap.Config.ARGB_8888)
+        val file = cache.thumbnail(id).apply { parentFile!!.mkdirs() }
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
     }
 
     /** Home's index, which the pictures don't read. */

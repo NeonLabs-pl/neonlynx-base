@@ -120,6 +120,7 @@ fun TabletEditorScreen(
     filmstrip: @Composable (Clip, Float, Float) -> Unit = { _, _, _ -> },
     waveforms: WaveformLoader? = null,
     thumbnail: suspend (mediaId: String) -> ImageBitmap? = { null },
+    pictureVersions: Map<String, Int> = emptyMap(),
     panels: TabletPanels = TabletPanels(),
 ) {
     val colors = ClipraTheme.colors
@@ -269,6 +270,7 @@ fun TabletEditorScreen(
                             onImport = callbacks.onPickVisual,
                             onAdd = actions.onAddMedia,
                             thumbnail = thumbnail,
+                            pictureVersions = pictureVersions,
                             modifier = left,
                         )
                     }
