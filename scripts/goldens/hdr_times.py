@@ -19,8 +19,9 @@ Every frame of the first three is one grey of its own, far from its neighbours' 
 says whether it is the right frame.
 
 And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound,
-late-cut-picture,late-picture}.mp4: the same greys in SDR, with B-frames, and a beep that starts
-with frame 45 and lasts half a second. The sound is AAC.
+late-cut-picture,late-picture,late-picture-silent,late-both,late-cut-both}.mp4: the same greys in
+SDR, with B-frames, and, but for the silent one, a beep that starts with frame 45 and lasts half a
+second. The sound is AAC.
 
 - untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
   B-frames and of the AAC encoder.
@@ -35,6 +36,10 @@ with frame 45 and lasts half a second. The sound is AAC.
   its 0.5 s on, so frame 15 is the first that shows, at 0.7 s (#450).
 - late-picture.mp4: untouched's samples, its picture starting 0.4 s after the sound, nothing cut
   off (#450).
+- late-picture-silent.mp4: late-picture's picture without its sound (#452).
+- late-both.mp4: late-picture, its sound starting 0.3 s late too, so nothing starts at 0 and the
+  beep comes at 1.8 s (#452).
+- late-cut-both.mp4: late-cut-picture, its sound starting 0.3 s late too (#452).
 
 Needs ffmpeg with libx264 on the PATH.
 """
@@ -151,6 +156,9 @@ def edits():
         delay_track(whole, path("late-cut-sound.mp4"), 0.4, 25_024)
         delay_track(whole, path("late-cut-picture.mp4"), 0.7, 8_704, picture=True)
         delay_track(whole, path("late-picture.mp4"), 0.4, 1_024, picture=True)
+        ffmpeg("-i", path("late-picture.mp4"), "-an", "-c", "copy", path("late-picture-silent.mp4"))
+        delay_track(path("late-picture.mp4"), path("late-both.mp4"), 0.3, 1_024)
+        delay_track(path("late-cut-picture.mp4"), path("late-cut-both.mp4"), 0.3, 1_024)
         ffmpeg(*beep(1.1, 2.6), "-c:a", "aac", "-b:a", "64k", sound)
         ffmpeg(
             "-itsoffset", "0.4", "-i", sound, "-i", whole, "-map", "1:v", "-map", "0:a",
