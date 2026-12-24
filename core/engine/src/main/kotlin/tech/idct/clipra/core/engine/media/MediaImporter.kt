@@ -106,11 +106,11 @@ class MediaImporter @Inject constructor(
     /**
      * Deletes what an older Clipra made wrong of each of [media]: everything, where it went by
      * times that aren't the file's (#437), got what the edit lists cut off a sound wrong (#441,
-     * #448) or showed what they cut off a late picture (#450), or the darker or flat pictures of
-     * an HDR video (ADR 0009, point 6). Whoever asks for files
-     * that are missing calls this before, or it finds the old ones and makes more from them. Each
-     * media is looked at once, and one that can't be read keeps its files until it can. Reads the
-     * originals, so this runs off the main thread.
+     * #448), showed what they cut off a late picture (#450) or made a proxy of a late picture that
+     * began too early (#452), or the darker or flat pictures of an HDR video (ADR 0009, point 6).
+     * Whoever asks for files that are missing calls this before, or it finds the old ones and makes
+     * more from them. Each media is looked at once, and one that can't be read keeps its files
+     * until it can. Reads the originals, so this runs off the main thread.
      */
     fun renew(media: List<MediaAsset>) {
         for (asset in media) {

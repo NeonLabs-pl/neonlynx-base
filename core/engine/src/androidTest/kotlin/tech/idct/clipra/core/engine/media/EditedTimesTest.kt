@@ -98,6 +98,48 @@ class EditedTimesTest {
         beepUs = 1_500_000,
         fromUs = 700_000,
     )
+
+    /** Its picture is only late, nothing is cut off it (#452). */
+    private val lateSdrPicture = Edited(
+        "golden/edits/late-picture",
+        400_000,
+        3_400_000,
+        beepUs = 1_500_000,
+        fromUs = 400_000,
+    )
+
+    /** That one without its sound, so without a beep. */
+    private val silentLatePicture =
+        Edited("golden/edits/late-picture-silent", 400_000, 3_400_000, fromUs = 400_000)
+
+    /** Its sound is late too, so nothing in the file starts at 0 (#452). */
+    private val lateBoth = Edited(
+        "golden/edits/late-both",
+        400_000,
+        3_400_000,
+        beepUs = 1_800_000,
+        fromUs = 400_000,
+    )
+
+    /** [lateCutPicture] with its sound late too. */
+    private val lateCutBoth = Edited(
+        "golden/edits/late-cut-both",
+        200_000,
+        3_300_000,
+        beepUs = 1_800_000,
+        fromUs = 700_000,
+    )
+
+    /**
+     * Cut without encoding at a key frame that shows after frames 28 and 29, which come behind it
+     * in the file. Its edit lists cut those two off (#452). It has no sound.
+     */
+    private val leadingCut =
+        Edited("golden/edits/leading-cut", -900_000, 2_100_000, fromUs = 100_000)
+
+    /** That cut without edit lists, so frames 28 and 29 show. */
+    private val leading = Edited("golden/edits/leading", -900_000, 2_100_000, fromUs = 33_333)
+
     private val withBeep = listOf(
         untouched,
         cut,
@@ -106,6 +148,7 @@ class EditedTimesTest {
         cutBothEnds,
         lateCutSound,
         lateCutPicture,
+        lateSdrPicture,
     )
 
     /** Its frames are up to 8 ms off an even 30 a second: [uneven]. It has no beep. */
@@ -196,6 +239,7 @@ class EditedTimesTest {
             cutBothEnds to 12_000,
             lateCutSound to 412_000,
             lateCutPicture to 0,
+            lateSdrPicture to 0,
         )
         for ((clip, expectedUs) in first) {
             var firstUs = Long.MAX_VALUE
@@ -285,22 +329,37 @@ class EditedTimesTest {
         }
     }
 
-    /** Media3 would keep what was cut off, in the empty edit, so the compositor draws it (#450). */
+    /**
+     * Each frame at its time, black before the first one. Media3 would keep what was cut off, in
+     * the empty edit, so the compositor draws that proxy (#450). It leaves a picture that is only
+     * late to Media3, where it has to stay in its place too (#452).
+     */
     @Test
-    fun theProxyOfALateAndCutVideoShowsNothingThatWasCutOff() = runBlocking {
-        val proxy = File(dir, "proxy.mp4")
-        ProxyGenerator.generate(context, Uri.fromFile(file(lateCutPicture)), proxy)
+    fun theProxyShowsEachFrameAtItsTimeAndNothingThatWasCutOff() = runBlocking {
+        val silent = listOf(silentLatePicture, leadingCut, leading)
+        for (clip in listOf(untouched, lateSdrPicture, lateCutPicture) + silent) {
+            val proxy = proxy(clip)
 
-        val listed = FrameTimes.of(context, proxy.path)
-        val times = List(75) { listed.at(it, -1) }
-        // A muxer keeps times in ticks of its own, a few microseconds each.
-        val off = times.indices.maxOf { abs(times[it] - (700_000 + it * 1_000_000L / 30)) }
-        assertTrue("$off us off: $times", off <= 20)
-        assertEquals("more frames", -1, listed.at(75, -1))
-        for (timeUs in listOf(0L, 300_000L, 680_000L, 700_000L, 1_000_000L, 1_700_000L)) {
-            assertFrame(lateCutPicture, timeUs, drawn(proxy, timeUs))
+            assertFrameTimes(clip, proxy)
+            for (timeUs in listOf(0L, 300_000L, 680_000L, 700_000L, 1_000_000L, 1_700_000L)) {
+                assertFrame(clip, timeUs, drawn(proxy, timeUs))
+            }
+            if (clip !in silent) assertBeep(clip.name, clip.beepUs, beep(proxy.path))
         }
-        assertBeep("proxy", lateCutPicture.beepUs, beep(proxy.path))
+    }
+
+    /**
+     * Where the sound is late too, the first picture of the proxy goes to 0, as without it the
+     * whole file would. Everything else stays in its place, drawn by either (#452).
+     */
+    @Test
+    fun theProxyOfAVideoWithALateSoundTooIsNotEarly() = runBlocking {
+        for (clip in listOf(lateBoth, lateCutBoth)) {
+            val proxy = proxy(clip)
+
+            assertFrameTimes(clip, proxy, skip = 1)
+            assertBeep(clip.name, clip.beepUs, beep(proxy.path))
+        }
     }
 
     /** How the stills of HDR videos are drawn: never of the time ahead of the picture (#450). */
@@ -344,6 +403,25 @@ class EditedTimesTest {
         videoTimeline(video.path, SIZE, timeUs + 1, frameRate = 120),
         timeUs,
     )
+
+    private suspend fun proxy(clip: Edited): File = File(dir, "proxy-${clip.name}.mp4").also {
+        ProxyGenerator.generate(context, Uri.fromFile(file(clip)), it)
+    }
+
+    /**
+     * [proxy] has the frames of [clip] that show, each at its time but for the first [skip], and
+     * no others.
+     */
+    private fun assertFrameTimes(clip: Edited, proxy: File, skip: Int = 0) {
+        val listed = FrameTimes.of(context, proxy.path)
+        val first = clip.frameAt(clip.fromUs)!!
+        val times = List(FRAMES - first) { listed.at(it, -1) }
+        // A muxer keeps times in ticks of its own: a few microseconds each, and 100 for a
+        // track's start.
+        val off = (skip until times.size).maxOf { abs(times[it] - clip.frameUs(first + it)) }
+        assertTrue("${clip.name}: $off us off: $times", off <= 100)
+        assertEquals("${clip.name} has more frames", -1, listed.at(times.size, -1))
+    }
 
     private fun inspect(clip: Edited): MediaAsset =
         MediaInspector.inspect(context, Uri.fromFile(file(clip)))

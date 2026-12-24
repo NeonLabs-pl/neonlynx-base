@@ -19,8 +19,9 @@ Every frame of the first three is one grey of its own, far from its neighbours' 
 says whether it is the right frame.
 
 And golden/edits/{untouched,cut,cut-behind-key,late-sound,cut-both-ends,late-cut-sound,
-late-cut-picture,late-picture}.mp4: the same greys in SDR, with B-frames, and a beep that starts
-with frame 45 and lasts half a second. The sound is AAC.
+late-cut-picture,late-picture,late-picture-silent,late-both,late-cut-both,leading-cut,leading}.mp4:
+the same greys in SDR, with B-frames. The last two are HEVC, the others H.264. But for the silent
+ones, a beep starts with frame 45 and lasts half a second. The sound is AAC.
 
 - untouched.mp4: 90 frames at 30 fps, never cut. Its edit lists only take off the delay of the
   B-frames and of the AAC encoder.
@@ -35,8 +36,16 @@ with frame 45 and lasts half a second. The sound is AAC.
   its 0.5 s on, so frame 15 is the first that shows, at 0.7 s (#450).
 - late-picture.mp4: untouched's samples, its picture starting 0.4 s after the sound, nothing cut
   off (#450).
+- late-picture-silent.mp4: late-picture's picture without its sound (#452).
+- late-both.mp4: late-picture, its sound starting 0.3 s late too, so nothing starts at 0 and the
+  beep comes at 1.8 s (#452).
+- late-cut-both.mp4: late-cut-picture, its sound starting 0.3 s late too (#452).
+- leading-cut.mp4: cut without encoding at the key frame at 1 s, which comes ahead of frames 28 and
+  29 in the file and shows after them. Its edit lists cut those two off, so frame 30 is the first
+  that shows, at 0.1 s. Without sound (#452).
+- leading.mp4: the same cut without edit lists, so frame 28 shows first, at 0.033 s (#452).
 
-Needs ffmpeg with libx264 on the PATH.
+Needs ffmpeg with libx264 and libx265 on the PATH.
 """
 
 import os
@@ -141,6 +150,7 @@ def edits():
     tags = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     source = f"color=c=gray:s={SIZE}:r={FPS}:d={SECONDS},{GREYS},format=yuv420p,{tags}"
     whole, sound = path("untouched.mp4"), path("sound.m4a")
+    leading = path("whole-hevc.mp4")
     b_frames = [*ENCODE]
     b_frames[b_frames.index("-bf") + 1] = "2"
     try:
@@ -151,14 +161,28 @@ def edits():
         delay_track(whole, path("late-cut-sound.mp4"), 0.4, 25_024)
         delay_track(whole, path("late-cut-picture.mp4"), 0.7, 8_704, picture=True)
         delay_track(whole, path("late-picture.mp4"), 0.4, 1_024, picture=True)
+        ffmpeg("-i", path("late-picture.mp4"), "-an", "-c", "copy", path("late-picture-silent.mp4"))
+        delay_track(path("late-picture.mp4"), path("late-both.mp4"), 0.3, 1_024)
+        delay_track(path("late-cut-picture.mp4"), path("late-cut-both.mp4"), 0.3, 1_024)
         ffmpeg(*beep(1.1, 2.6), "-c:a", "aac", "-b:a", "64k", sound)
         ffmpeg(
             "-itsoffset", "0.4", "-i", sound, "-i", whole, "-map", "1:v", "-map", "0:a",
             "-c", "copy", path("late-sound.mp4"),
         )
+        # Two frames may lead a key frame. info=0 keeps the machine's data out of the file.
+        ffmpeg(
+            "-f", "lavfi", "-i", source, "-c:v", "libx265", "-preset", "slow", "-crf", "10",
+            "-x265-params", "open-gop=0:radl=2:keyint=30:min-keyint=30:scenecut=0:bframes=2:"
+            "b-adapt=0:b-pyramid=0:info=0:log-level=error",
+            "-tag:v", "hvc1", "-pix_fmt", "yuv420p", leading,
+        )
+        cut = ["-ss", "1.05", "-i", leading, "-c", "copy", "-avoid_negative_ts", "make_zero"]
+        ffmpeg(*cut, path("leading-cut.mp4"))
+        ffmpeg(*cut, "-use_editlist", "0", path("leading.mp4"))
     finally:
-        if os.path.exists(sound):
-            os.remove(sound)
+        for temporary in (sound, leading):
+            if os.path.exists(temporary):
+                os.remove(temporary)
 
 
 def main():

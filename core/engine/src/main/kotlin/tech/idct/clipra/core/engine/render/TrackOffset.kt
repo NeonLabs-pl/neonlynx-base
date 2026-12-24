@@ -53,18 +53,34 @@ internal fun MediaExtractor.selectTimed(
 }
 
 /**
+ * When [track], of which nothing was read, starts by the file [source]. A video cut without
+ * encoding can begin with a key frame that shows after the next few frames in the file.
+ */
+internal fun MediaExtractor.startUs(context: Context, source: String, track: Int): Long {
+    val offset = selectTimed(context, source, track)
+    val firstUs = sampleTime
+    var us = firstUs
+    while (advance() && sampleTime < firstUs) us = minOf(us, sampleTime)
+    unselectTrack(track)
+    return offset.toFile(us)
+}
+
+/**
  * Whether Clipra 1.1 and before kept what it made of [source] by wrong times here. On every version:
  * from Android 11 on, the reversed copy of a video cut without encoding froze at its end, the
  * decoder took what the edit lists cut off the sound from wherever it read (#441), what was cut off
- * a late sound was read in the silence ahead of it (#448), and what was cut off a late picture
- * showed ahead of it (#450). Below Android 12 also: by Android 10's times where they aren't the
+ * a late sound was read in the silence ahead of it (#448), what was cut off a late picture showed
+ * ahead of it (#450), and the proxy of a video whose picture is late began with its first frame or
+ * was early as a whole (#452). Below Android 12 also: by Android 10's times where they aren't the
  * file's, and its decoded sound without all of the time before a late start. An encoder's delay
- * (21 ms for AAC at 48 kHz) is no reason to make everything again.
+ * (21 ms for AAC at 48 kHz) is no reason to make everything again, nor is a picture one frame late.
  */
 internal fun MediaExtractor.hadWrongTimes(context: Context, source: String): Boolean {
     // First: it throws when the file can't be read, which keeps the media's files until it can.
     val lists = EditLists.of(context, source)
     if (lists != null && lists.pictureFromUs - (lists.pictureUs ?: 0) > ROUNDING_US) return true
+    // The proxy of an SDR video began with its first frame, or was early as a whole (#452).
+    if ((lists?.pictureUs ?: 0) > SOUND_OFF_US) return true
     // What was cut off a late sound was read in the silence ahead of it (#448).
     if (lists != null && lists.soundFromUs - (lists.soundUs ?: 0) > SOUND_OFF_US) return true
     val sound = soundTrack()

@@ -55,7 +55,7 @@ class EditListsTest {
         assertEquals(0L, read(clip("cut"))!!.soundFromUs)
     }
 
-    /** Media3 and Android 11 show nothing before, whatever is cut off the picture (#450). */
+    /** The file shows nothing before, whatever is cut off the picture (#450). */
     @Test
     fun aPictureShowsNothingForItsEmptyEdit() {
         val late = clip("late-cut-picture")
