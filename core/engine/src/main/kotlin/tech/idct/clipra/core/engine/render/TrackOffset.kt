@@ -52,11 +52,17 @@ internal fun MediaExtractor.selectTimed(
     return if (startUs == null) TrackOffset.NONE else TrackOffset(startUs - sampleTime)
 }
 
-/** When [track], of which nothing was read, starts by the file [source]. */
+/**
+ * When [track], of which nothing was read, starts by the file [source]. A video cut without
+ * encoding can begin with a key frame that shows after the next few frames in the file.
+ */
 internal fun MediaExtractor.startUs(context: Context, source: String, track: Int): Long {
-    val us = selectTimed(context, source, track).toFile(sampleTime)
+    val offset = selectTimed(context, source, track)
+    val firstUs = sampleTime
+    var us = firstUs
+    while (advance() && sampleTime < firstUs) us = minOf(us, sampleTime)
     unselectTrack(track)
-    return us
+    return offset.toFile(us)
 }
 
 /**

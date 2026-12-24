@@ -78,12 +78,12 @@ object ProxyGenerator {
         checkNotNull(video) { "No picture in $source" }
         val lists = EditLists.of(context, source.toString())
         val fromUs = lists?.pictureFromUs ?: 0
-        // Media3 would keep the frames that were cut off, in the empty edit (#450).
-        val cutAndLate = fromUs > 0 && (lists?.pictureUs ?: 0) < fromUs
         val (pictureUs, soundUs) = MediaSources.read(context, source.toString()) {
             startUs(context, source.toString(), checkNotNull(videoTrack())) to
                 (soundTrack()?.let { startUs(context, source.toString(), it) } ?: 0)
         }
+        // Media3 would keep the frames that were cut off, in the empty edit (#450).
+        val cutAndLate = fromUs > 0 && pictureUs < fromUs
         if (video.hdrSignal() == null && !cutAndLate) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
                 .setEffects(

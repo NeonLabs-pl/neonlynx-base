@@ -129,6 +129,17 @@ class EditedTimesTest {
         beepUs = 1_800_000,
         fromUs = 700_000,
     )
+
+    /**
+     * Cut without encoding at a key frame that shows after frames 28 and 29, which come behind it
+     * in the file. Its edit lists cut those two off (#452). It has no sound.
+     */
+    private val leadingCut =
+        Edited("golden/edits/leading-cut", -900_000, 2_100_000, fromUs = 100_000)
+
+    /** That cut without edit lists, so frames 28 and 29 show. */
+    private val leading = Edited("golden/edits/leading", -900_000, 2_100_000, fromUs = 33_333)
+
     private val withBeep = listOf(
         untouched,
         cut,
@@ -325,14 +336,15 @@ class EditedTimesTest {
      */
     @Test
     fun theProxyShowsEachFrameAtItsTimeAndNothingThatWasCutOff() = runBlocking {
-        for (clip in listOf(untouched, lateSdrPicture, silentLatePicture, lateCutPicture)) {
+        val silent = listOf(silentLatePicture, leadingCut, leading)
+        for (clip in listOf(untouched, lateSdrPicture, lateCutPicture) + silent) {
             val proxy = proxy(clip)
 
             assertFrameTimes(clip, proxy)
             for (timeUs in listOf(0L, 300_000L, 680_000L, 700_000L, 1_000_000L, 1_700_000L)) {
                 assertFrame(clip, timeUs, drawn(proxy, timeUs))
             }
-            if (clip !== silentLatePicture) assertBeep(clip.name, clip.beepUs, beep(proxy.path))
+            if (clip !in silent) assertBeep(clip.name, clip.beepUs, beep(proxy.path))
         }
     }
 
@@ -404,9 +416,10 @@ class EditedTimesTest {
         val listed = FrameTimes.of(context, proxy.path)
         val first = clip.frameAt(clip.fromUs)!!
         val times = List(FRAMES - first) { listed.at(it, -1) }
-        // A muxer keeps times in ticks of its own, a few microseconds each.
+        // A muxer keeps times in ticks of its own: a few microseconds each, and 100 for a
+        // track's start.
         val off = (skip until times.size).maxOf { abs(times[it] - clip.frameUs(first + it)) }
-        assertTrue("${clip.name}: $off us off: $times", off <= 20)
+        assertTrue("${clip.name}: $off us off: $times", off <= 100)
         assertEquals("${clip.name} has more frames", -1, listed.at(times.size, -1))
     }
 
