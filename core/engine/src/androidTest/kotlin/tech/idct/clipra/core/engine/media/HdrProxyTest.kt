@@ -95,7 +95,7 @@ class HdrProxyTest {
     fun aVideoThatFailsToOpenOnceGetsNoWrongProxy() {
         val source = clip("late")
         val proxy = File(dir, "proxy.mp4")
-        for (failing in 0..4) {
+        for (failing in 0..8) {
             val opening = context.withOneFailedOpen(source, failing)
             val error = runCatching {
                 val uri = Uri.parse("content://videos/late")
