@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import tech.idct.clipra.core.engine.export.ExportRenderer
 import tech.idct.clipra.core.engine.render.PauseGate
 import tech.idct.clipra.core.engine.render.StillRenderer
+import tech.idct.clipra.core.engine.render.VideoStills
 import tech.idct.clipra.core.engine.render.videoTimeline
 import tech.idct.clipra.core.model.AspectRatio
 import tech.idct.clipra.core.model.Clip
@@ -57,21 +58,26 @@ class EditedTimesTest {
     private val dir = File(context.cacheDir, "edited-times")
     private val cache = MediaCache(File(dir, "cache"))
 
-    /** A clip, when its first frame shows, how long it plays, and when its beep starts. */
+    /**
+     * A clip, when its first frame is, how long it plays, when its beep starts, and from when its
+     * picture shows.
+     */
     private class Edited(
         val asset: String,
         val firstUs: Long,
         val lengthUs: Long,
         val hdr: Boolean = false,
         val beepUs: Long = firstUs + 1_500_000,
+        val fromUs: Long = 0,
     ) {
         val name = asset.substringAfterLast('/')
 
         fun frameUs(index: Int): Long = firstUs + index * 1_000_000L / 30
 
-        /** The frame that shows at [timeUs]; null before the first. */
-        fun frameAt(timeUs: Long): Int? =
-            (0 until FRAMES).lastOrNull { frameUs(it) <= timeUs + ROUNDING_US }
+        /** The frame that shows at [timeUs]; null before the first, and before [fromUs]. */
+        fun frameAt(timeUs: Long): Int? = (0 until FRAMES)
+            .lastOrNull { frameUs(it) <= timeUs + ROUNDING_US }
+            .takeIf { timeUs + ROUNDING_US >= fromUs }
     }
 
     private val untouched = Edited("golden/edits/untouched", 0, 3_000_000)
@@ -83,8 +89,24 @@ class EditedTimesTest {
     /** Its sound is late and has its start cut off, so the beep isn't with frame 45. */
     private val lateCutSound =
         Edited("golden/edits/late-cut-sound", 0, 3_000_000, beepUs = 1_400_000)
-    private val withBeep =
-        listOf(untouched, cut, cutBehindKey, lateSound, cutBothEnds, lateCutSound)
+
+    /** Its picture is late and has its start cut off: frames 0 to 14 never show (#450). */
+    private val lateCutPicture = Edited(
+        "golden/edits/late-cut-picture",
+        200_000,
+        3_200_000,
+        beepUs = 1_500_000,
+        fromUs = 700_000,
+    )
+    private val withBeep = listOf(
+        untouched,
+        cut,
+        cutBehindKey,
+        lateSound,
+        cutBothEnds,
+        lateCutSound,
+        lateCutPicture,
+    )
 
     /** Its frames are up to 8 ms off an even 30 a second: [uneven]. It has no beep. */
     private val latePicture = Edited("golden/hdr/late", 400_000, 3_400_000, hdr = true)
@@ -113,12 +135,7 @@ class EditedTimesTest {
         for (clip in withBeep + latePicture) {
             // 1.0 and 1.2 s are just after a key frame's place in the late picture's file.
             for (timeUs in listOf(0L, 300_000L, 1_000_000L, 1_200_000L, 1_700_000L)) {
-                val picture = StillRenderer.renderOnce(
-                    context,
-                    videoTimeline(file(clip).path, SIZE, timeUs + 1, frameRate = 120),
-                    timeUs,
-                )
-                assertFrame(clip, timeUs, picture)
+                assertFrame(clip, timeUs, drawn(file(clip), timeUs))
             }
         }
     }
@@ -126,14 +143,15 @@ class EditedTimesTest {
     /**
      * Back to front, down to the cut: the group of pictures it lies in starts at a key frame below
      * 0. Picture k of the export is k / 30 s before the clip's end, on the edge of two frames.
+     * Ahead of a late picture's start, its first frame holds.
      */
     @Test
     fun aReversedClipShowsEveryFrameDownToTheCut() = runBlocking {
-        for (clip in listOf(untouched, cut, cutBehindKey)) {
+        for (clip in listOf(untouched, cut, cutBehindKey, lateCutPicture)) {
             val export = export(clip, Speed(reverse = true))
             val greys = greys(export).also { export.delete() }
-            val first = clip.frameAt(0)!!
-            assertEquals(clip.name, FRAMES - first, greys.size)
+            val first = clip.frameAt(clip.fromUs)!!
+            assertEquals(clip.name, (clip.lengthUs * 30 / 1_000_000).toInt(), greys.size)
             val wrong = greys.indices.filter { k ->
                 val either = listOf(FRAMES - k, FRAMES - k - 1).map {
                     it.coerceIn(first, FRAMES - 1)
@@ -150,7 +168,8 @@ class EditedTimesTest {
             val asset = inspect(clip)
             for (timeUs in listOf(0L, 300_000L, 1_200_000L)) {
                 val picture = Thumbnails.still(context, asset, cache, timeUs, 64, exact = true)
-                assertFrame(clip, timeUs, picture!!)
+                // A still is never black: ahead of a late picture it is the first that shows.
+                assertFrame(clip, maxOf(timeUs, clip.fromUs), picture!!)
             }
         }
     }
@@ -176,6 +195,7 @@ class EditedTimesTest {
             lateSound to 378_666,
             cutBothEnds to 12_000,
             lateCutSound to 412_000,
+            lateCutPicture to 0,
         )
         for ((clip, expectedUs) in first) {
             var firstUs = Long.MAX_VALUE
@@ -250,8 +270,10 @@ class EditedTimesTest {
             val export = export(clip)
             val greys = greys(export)
             val times = FrameTimes.of(context, export.path)
-            val wrong = greys.indices.filter {
-                abs(greys[it] - shown(clip.frameAt(times.at(it, -1))!!)) > 8
+            val wrong = greys.indices.filter { i ->
+                // Black where the file shows no picture.
+                val wanted = clip.frameAt(times.at(i, -1))?.let { shown(it) } ?: 0
+                abs(greys[i] - wanted) > 8
             }
             assertEquals("${clip.name}: $greys", emptyList<Int>(), wrong)
             // So the picture the beep belongs to is where it should be.
@@ -261,6 +283,38 @@ class EditedTimesTest {
             val own = apart.getValue(untouched)
             assertTrue("${clip.name}: $gapUs us apart, not $own", abs(gapUs - own) <= FRAME_US)
         }
+    }
+
+    /** Media3 would keep what was cut off, in the empty edit, so the compositor draws it (#450). */
+    @Test
+    fun theProxyOfALateAndCutVideoShowsNothingThatWasCutOff() = runBlocking {
+        val proxy = File(dir, "proxy.mp4")
+        ProxyGenerator.generate(context, Uri.fromFile(file(lateCutPicture)), proxy)
+
+        val listed = FrameTimes.of(context, proxy.path)
+        val times = List(75) { listed.at(it, -1) }
+        // A muxer keeps times in ticks of its own, a few microseconds each.
+        val off = times.indices.maxOf { abs(times[it] - (700_000 + it * 1_000_000L / 30)) }
+        assertTrue("$off us off: $times", off <= 20)
+        assertEquals("more frames", -1, listed.at(75, -1))
+        for (timeUs in listOf(0L, 300_000L, 680_000L, 700_000L, 1_000_000L, 1_700_000L)) {
+            assertFrame(lateCutPicture, timeUs, drawn(proxy, timeUs))
+        }
+        assertBeep("proxy", lateCutPicture.beepUs, beep(proxy.path))
+    }
+
+    /** How the stills of HDR videos are drawn: never of the time ahead of the picture (#450). */
+    @Test
+    fun aStillDrawnAheadOfALatePictureShowsAFrame() {
+        val path = file(lateCutPicture).path
+        fun still(exact: Boolean) =
+            VideoStills.draw(context, path, 0, exact, SIZE.width, SIZE.height)
+        assertFrame(lateCutPicture, lateCutPicture.fromUs, still(exact = true))
+        // Not exact, it is the nearest key frame's: the first that shows, or, as Android 17's
+        // extractor seeks, the next key frame's, at 1.2 s.
+        val either = listOf(15, 30).map { shown(it) }
+        val grey = grey(still(exact = false))
+        assertTrue("grey $grey, not one of $either", either.any { abs(it - grey) <= 6 })
     }
 
     /** Frame times kept from a failed open would put the masks made then in the wrong places. */
@@ -283,6 +337,13 @@ class EditedTimesTest {
             file.outputStream().use { input.copyTo(it) }
         }
     }
+
+    /** The compositor's picture of [video] at [timeUs]. */
+    private fun drawn(video: File, timeUs: Long): Bitmap = StillRenderer.renderOnce(
+        context,
+        videoTimeline(video.path, SIZE, timeUs + 1, frameRate = 120),
+        timeUs,
+    )
 
     private fun inspect(clip: Edited): MediaAsset =
         MediaInspector.inspect(context, Uri.fromFile(file(clip)))

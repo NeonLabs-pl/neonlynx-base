@@ -30,6 +30,18 @@ class FrameTimesTest {
         assertEquals(listOf(0L), FrameTimes(longArrayOf(-43, -10)).shown())
     }
 
+    /** A late picture that was cut: nothing shows before the picture starts (#450). */
+    @Test
+    fun aLateAndCutVideosPicturesStartWhereItsPictureDoes() {
+        val times = FrameTimes(longArrayOf(4, 37, 70, 104))
+        // On a frame.
+        assertEquals(listOf(70L, 104), times.shown(fromUs = 70))
+        // Between two frames: the one before the start shows until the next.
+        assertEquals(listOf(50L, 70, 104), times.shown(fromUs = 50))
+        // Only late: the first frame is where the picture starts.
+        assertEquals(listOf(400L, 440), FrameTimes(longArrayOf(400, 440)).shown(fromUs = 400))
+    }
+
     /** Half a frame at the canvas's rate is how early a frame may show: never a whole one. */
     @Test
     fun theCanvasRateFollowsTheShortestGap() {

@@ -23,6 +23,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.suspendCancellableCoroutine
 import tech.idct.clipra.core.engine.render.CanvasClips
+import tech.idct.clipra.core.engine.render.EditLists
 import tech.idct.clipra.core.engine.render.LateStart
 import tech.idct.clipra.core.engine.render.LayerCompositor
 import tech.idct.clipra.core.engine.render.MediaSources
@@ -45,7 +46,8 @@ import kotlin.math.roundToInt
  * quick seeking, sound kept. Export always reads the original.
  *
  * An HDR video's proxy is SDR, drawn by the layer compositor, so that the preview shows what the
- * export will (ADR 0009, point 4). Media3 would convert it its own way, darker.
+ * export will (ADR 0009, point 4). Media3 would convert it its own way, darker. So is the proxy of
+ * a video whose picture is late and has its start cut off: Media3 keeps what was cut off (#450).
  */
 @OptIn(UnstableApi::class)
 object ProxyGenerator {
@@ -71,7 +73,11 @@ object ProxyGenerator {
             videoFormat() to soundMime()
         }
         checkNotNull(video) { "No picture in $source" }
-        if (video.hdrSignal() == null) {
+        val lists = EditLists.of(context, source.toString())
+        val fromUs = lists?.pictureFromUs ?: 0
+        // Media3 would keep the frames that were cut off, in the empty edit (#450).
+        val cutAndLate = fromUs > 0 && (lists?.pictureUs ?: 0) < fromUs
+        if (video.hdrSignal() == null && !cutAndLate) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
                 .setEffects(
                     Effects(emptyList(), listOf(Presentation.createForShortSide(SHORT_SIDE))),
@@ -79,13 +85,13 @@ object ProxyGenerator {
                 .build()
             transform(context) { it.start(item, partial.path) }
         } else {
-            val timesUs = FrameTimes.of(context, source.toString()).shown()
+            val timesUs = FrameTimes.of(context, source.toString()).shown(fromUs)
             check(timesUs.isNotEmpty()) { "No frames in $source" }
             val canvas = File(output.path + ".canvas")
             try {
                 CanvasClips.write(canvas, timesUs.asSequence())
                 val composition =
-                    toneMapped(source, size(video.shownSize()), timesUs, canvas, sound)
+                    composited(source, size(video.shownSize()), timesUs, canvas, sound)
                 val muxers =
                     LateStart.Factory(DefaultMuxer.Factory(), timesUs.first(), sound != null)
                 transform(context, muxers) { it.start(composition, partial.path) }
@@ -97,11 +103,12 @@ object ProxyGenerator {
     }
 
     /**
-     * The HDR video [source] drawn at [size] onto [canvas], a blank clip with a picture at each
-     * of the video's own frame times, [timesUs]: person masks and camera motion are made from
-     * the proxy and applied to the original by those times. [sound] is what its sound is, if any.
+     * [source] drawn by the compositor, tone mapped when it is HDR, at [size] onto [canvas], a
+     * blank clip with a picture at each of the video's own frame times, [timesUs]: person masks
+     * and camera motion are made from the proxy and applied to the original by those times.
+     * [sound] is what its sound is, if any.
      */
-    private fun toneMapped(
+    private fun composited(
         source: Uri,
         size: Size,
         timesUs: List<Long>,

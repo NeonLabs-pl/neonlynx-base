@@ -55,15 +55,16 @@ internal fun MediaExtractor.selectTimed(
 /**
  * Whether Clipra 1.1 and before kept what it made of [source] by wrong times here. On every version:
  * from Android 11 on, the reversed copy of a video cut without encoding froze at its end, the
- * decoder took what the edit lists cut off the sound from wherever it read (#441), and what was cut
- * off a late sound was read in the silence ahead of it (#448). Below Android 12 also: by Android
- * 10's times where they aren't the file's, and its decoded sound without all of the time before a
- * late start. An encoder's delay (21 ms for AAC at 48 kHz) is no reason to make everything again.
+ * decoder took what the edit lists cut off the sound from wherever it read (#441), what was cut off
+ * a late sound was read in the silence ahead of it (#448), and what was cut off a late picture
+ * showed ahead of it (#450). Below Android 12 also: by Android 10's times where they aren't the
+ * file's, and its decoded sound without all of the time before a late start. An encoder's delay
+ * (21 ms for AAC at 48 kHz) is no reason to make everything again.
  */
 internal fun MediaExtractor.hadWrongTimes(context: Context, source: String): Boolean {
     // First: it throws when the file can't be read, which keeps the media's files until it can.
     val lists = EditLists.of(context, source)
-    if ((lists?.pictureUs ?: 0) < -ROUNDING_US) return true
+    if (lists != null && lists.pictureFromUs - (lists.pictureUs ?: 0) > ROUNDING_US) return true
     // What was cut off a late sound was read in the silence ahead of it (#448).
     if (lists != null && lists.soundFromUs - (lists.soundUs ?: 0) > SOUND_OFF_US) return true
     val sound = soundTrack()

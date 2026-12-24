@@ -17,7 +17,8 @@ import tech.idct.clipra.core.model.HdrSignal
 
 /**
  * Decodes one video file into an external GL texture, frame by frame on demand. [frameAt] moves
- * the decoder to the last frame at or before a time and makes it current in [textureId]. Create,
+ * the decoder to the last frame at or before a time and makes it current in [textureId]; ahead of
+ * [fromUs] there is none. Create,
  * use and release it on the GL thread that owns the texture; [callbackHandler] receives the
  * frame-available callbacks on another thread.
  *
@@ -50,6 +51,9 @@ internal class VideoFrameSource(
 
     /** What the file's signal means when it is HDR (ADR 0009); null for SDR. */
     val hdr: HdrSignal?
+
+    /** Where the file's picture starts, after its empty edit: it shows nothing before. */
+    val fromUs: Long = EditLists.of(context, path)?.pictureFromUs ?: 0
 
     /** The media time of the frame [textureId] shows. */
     val frameTimeUs: Long get() = mirrorUs?.let { it - shownTimeUs } ?: shownTimeUs
@@ -149,6 +153,8 @@ internal class VideoFrameSource(
             return frameFrom(fileTimeUs, toleranceUs)
         }
         val target = sourceTimeUs + toleranceUs
+        // What was cut off a late picture has times in the empty edit ahead of it (#450).
+        if (target < fromUs) return false
         nextTargetUs = target + 2 * toleranceUs
         val backwards = sourceTimeUs < shownTimeUs - toleranceUs
         val farAhead = sourceTimeUs > shownTimeUs + SEEK_AHEAD_US

@@ -46,8 +46,9 @@ internal object VideoStills {
         } finally {
             extractor.release()
         }
-        // A video cut without encoding has key frames below 0, which don't show.
-        val shownUs = maxOf(0, atUs)
+        // A video cut without encoding has key frames ahead of its cut, which don't show: below
+        // 0, or below where a late picture starts (#450).
+        val shownUs = maxOf(EditLists.of(context, source)?.pictureFromUs ?: 0, atUs)
         val timeline = videoTimeline(source, size, endUs = shownUs + 1, FRAME_RATE)
         // Black otherwise: a broken stream can end without an error and without a frame.
         var missing = false
