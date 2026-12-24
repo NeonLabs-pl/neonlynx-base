@@ -24,13 +24,15 @@ import tech.idct.clipra.core.model.SharedCopies
 import tech.idct.clipra.core.model.VoiceCleanup
 import tech.idct.clipra.core.model.VoiceEngine
 import java.io.File
+import java.nio.ByteBuffer
 
 /**
  * What an older Clipra made on Android 10 of media whose edit list its extractor ignores (#437),
  * and on any version of media whose edit lists cut off their sound (#441) or the start of their
- * picture, of a late one too, which then showed ahead of it (#450): all of it was made or is kept
- * by times the file doesn't mean, so it goes once, when a project opens or the media is imported
- * again, and is made again as after a cleared cache. And how long such media are at import.
+ * picture, of a late one too, which then showed ahead of it (#450), and of videos with a late
+ * picture, whose proxies began too early (#452): all of it was made or is kept by times the file
+ * doesn't mean, so it goes once, when a project opens or the media is imported again, and is made
+ * again as after a cleared cache. And how long such media are at import.
  *
  * The files are the instrumented tests' clips, of which the JVM's extractor knows only the tracks
  * named here and says that each starts at 0, as Android 10's does. The sound has the encoder's
@@ -89,17 +91,28 @@ class OldTimesTest {
         assertAllGoes(media("late-cut-picture"))
     }
 
-    /** Android 10's extractor starts a late picture at 0. */
+    /**
+     * Android 10's extractor starts a late picture at 0, and on every version the proxy of one
+     * began with its first frame, or, without sound, was early as a whole (#452).
+     */
     @Test
+    @Config(sdk = [29, 30, 31, 34])
     fun everythingMadeOfAVideoWithALatePictureGoes() {
         assertAllGoes(media("late-picture"))
+        assertAllGoes(media("late-picture-silent", sound = false))
     }
 
-    /** From Android 11 on the extractor had its times right, and nothing was cut off. */
+    /** Android 10's extractor starts that one at 0 too. */
+    @Test
+    fun everythingMadeOfAVideoWithAPictureOneFrameLateGoes() {
+        assertAllGoes(oneFrameLate())
+    }
+
+    /** From Android 11 on the extractor had its times right, and one frame is no reason. */
     @Test
     @Config(sdk = [30, 31, 34])
-    fun whatWasMadeOfAVideoWithALatePictureStays() {
-        val asset = asset(media("late-picture"))
+    fun whatWasMadeOfAVideoWithAPictureOneFrameLateStays() {
+        val asset = asset(oneFrameLate())
         val kept = files(asset)
 
         restore(asset)
@@ -258,6 +271,23 @@ class OldTimesTest {
             file.outputStream().use { input.copyTo(it) }
         }
         return known(file, video, sound, delay, padding)
+    }
+
+    /**
+     * late-picture with its picture one frame late: the empty edit, the first entry of the first
+     * edit list, is 1,600 of the movie's 48,000 ticks a second instead of 19,200.
+     */
+    private fun oneFrameLate(): Uri {
+        val uri = media("late-picture")
+        val file = File(uri.path!!)
+        val bytes = file.readBytes()
+        // Past the box's name, its version and its count.
+        val at = String(bytes, Charsets.ISO_8859_1).indexOf("elst") + 12
+        val length = ByteBuffer.wrap(bytes, at, 4)
+        assertEquals(19_200, length.getInt(at))
+        length.putInt(at, 1_600)
+        file.writeBytes(bytes)
+        return uri
     }
 
     /** [file], as Android 10 knows it: its tracks, and the length of the longest. */

@@ -30,8 +30,11 @@ import tech.idct.clipra.core.engine.render.MediaSources
 import tech.idct.clipra.core.engine.render.hdrSignal
 import tech.idct.clipra.core.engine.render.shownSize
 import tech.idct.clipra.core.engine.render.soundMime
+import tech.idct.clipra.core.engine.render.soundTrack
+import tech.idct.clipra.core.engine.render.startUs
 import tech.idct.clipra.core.engine.render.videoFormat
 import tech.idct.clipra.core.engine.render.videoTimeline
+import tech.idct.clipra.core.engine.render.videoTrack
 import tech.idct.clipra.core.model.MediaAsset
 import tech.idct.clipra.core.model.MediaKind
 import tech.idct.clipra.core.model.Size
@@ -77,13 +80,18 @@ object ProxyGenerator {
         val fromUs = lists?.pictureFromUs ?: 0
         // Media3 would keep the frames that were cut off, in the empty edit (#450).
         val cutAndLate = fromUs > 0 && (lists?.pictureUs ?: 0) < fromUs
+        val (pictureUs, soundUs) = MediaSources.read(context, source.toString()) {
+            startUs(context, source.toString(), checkNotNull(videoTrack())) to
+                (soundTrack()?.let { startUs(context, source.toString(), it) } ?: 0)
+        }
         if (video.hdrSignal() == null && !cutAndLate) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
                 .setEffects(
                     Effects(emptyList(), listOf(Presentation.createForShortSide(SHORT_SIDE))),
                 )
                 .build()
-            transform(context) { it.start(item, partial.path) }
+            val muxers = muxers(maxOf(0, pictureUs), soundUs, sound != null)
+            transform(context, muxers) { it.start(item, partial.path) }
         } else {
             val timesUs = FrameTimes.of(context, source.toString()).shown(fromUs)
             check(timesUs.isNotEmpty()) { "No frames in $source" }
@@ -92,8 +100,7 @@ object ProxyGenerator {
                 CanvasClips.write(canvas, timesUs.asSequence())
                 val composition =
                     composited(source, size(video.shownSize()), timesUs, canvas, sound)
-                val muxers =
-                    LateStart.Factory(DefaultMuxer.Factory(), timesUs.first(), sound != null)
+                val muxers = muxers(timesUs.first(), soundUs, sound != null)
                 transform(context, muxers) { it.start(composition, partial.path) }
             } finally {
                 canvas.delete()
@@ -101,6 +108,13 @@ object ProxyGenerator {
         }
         check(partial.renameTo(output)) { "Couldn't move the proxy into place" }
     }
+
+    /**
+     * Muxers that keep the first picture at [firstUs]. Where the sound is late too, nothing would
+     * start at 0 and Media3 would move the whole file, so there only that picture goes to 0.
+     */
+    private fun muxers(firstUs: Long, soundUs: Long, sound: Boolean): Muxer.Factory =
+        LateStart.Factory(DefaultMuxer.Factory(), if (soundUs > 0) 0 else firstUs, sound)
 
     /**
      * [source] drawn by the compositor, tone mapped when it is HDR, at [size] onto [canvas], a
@@ -149,7 +163,7 @@ object ProxyGenerator {
     /** Runs the Transformer that [start] starts, to its end. */
     private suspend fun transform(
         context: Context,
-        muxers: Muxer.Factory = DefaultMuxer.Factory(),
+        muxers: Muxer.Factory,
         start: (Transformer) -> Unit,
     ) {
         val main = Handler(Looper.getMainLooper())
