@@ -325,7 +325,7 @@ class EditedTimesTest {
      */
     @Test
     fun theProxyShowsEachFrameAtItsTimeAndNothingThatWasCutOff() = runBlocking {
-        for (clip in listOf(lateCutPicture, untouched, lateSdrPicture, silentLatePicture)) {
+        for (clip in listOf(untouched, lateSdrPicture, silentLatePicture, lateCutPicture)) {
             val proxy = proxy(clip)
 
             assertFrameTimes(clip, proxy)
